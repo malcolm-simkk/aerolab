@@ -1,10 +1,15 @@
 /*
  * AeroLab — UI, rendering and the main loop.
  * Depends on: Colormaps (colormaps.js), LBM (lbm.js), GpuLBM (lbm-gpu.js), WorkerLBM (lbm-worker.js),
- * Geometry (geometry.js), Mesh (mesh.js), View3D (view3d.js).
+ * Geometry (geometry.js), Mesh (mesh.js), View3D (view3d.js), and for the 3D wind tunnel
+ * Voxel (voxel.js), LBM3D (lbm3d.js), GpuLBM3D (lbm3d-gpu.js), Flow3D (flow3d.js).
  *
  * A "rig" is one tunnel: its solver, geometry, drawing layer, averages and canvases.
  * Rig A always runs; rig B only in Compare A/B mode (same model and wind, its own setup).
+ *
+ * Three modes: 2D (side-slice simulation), 3D view (the same 2D simulation shown on a plane
+ * through the 3D car) and 3D wind (rig A runs the true 3D solver on the graphics card;
+ * r.is3D is set and the 3D-specific branches below take over).
  */
 {
   'use strict';
@@ -12,12 +17,15 @@
   const { PART, PART_NAMES, TEMPLATES } = Geometry;
   // Grid widths per resolution setting. The GPU can afford roughly twice the cells.
   const GRIDS = { cpu: { low: 240, medium: 320, high: 400 }, gpu: { low: 320, medium: 480, high: 640 } };
+  // 3D wind tunnel: grid cells along the car's length
+  const CELLS3 = { low: 40, medium: 56, high: 72 };
   const gpuOK = typeof GpuLBM !== 'undefined' && GpuLBM.isSupported();
   const gpuSoftware = gpuOK && GpuLBM.isSoftware();
   const RHO_AIR = 1.225; // kg/m³
   const NU_AIR = 1.5e-5; // m²/s
   const SPEED_RANGE = 1.6; // colour scale tops out at 1.6 × wind speed
   const SETTLE_TIME = 2.2; // how many model-lengths the air must travel before numbers count
+  const SETTLE_TIME_3D = 3.5; // the 3D wake takes longer to settle
   const PN = 1300; // smoke particles per tunnel
   const $ = (id) => document.getElementById(id);
   const esc = (v) => String(v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -32,7 +40,9 @@
   const S = Object.assign({
     tpl: 'f1', speed: 250, angle: 0, moving: true, view: 'speed', particles: true, streamlines: false,
     quality: 'medium', gpu: gpuOK && !gpuSoftware, compare: false, editing: 'A', mode3d: false,
+    wind3d: false, yaw: 0, slice: 'side', slicePos: 50,
   }, store.get('settings', {}));
+  if (!['side', 'top', 'cross', 'off'].includes(S.slice)) S.slice = 'side';
   if (!TEMPLATES[S.tpl]) S.tpl = 'f1';
   if (!GRIDS.cpu[S.quality]) S.quality = 'medium';
   if (S.editing !== 'B') S.editing = 'A';
@@ -65,7 +75,8 @@
       nm: wrap.querySelector('.nm'), wind: wrap.querySelector('.wind'), status: wrap.querySelector('.status'),
       probe: wrap.querySelector('.probe'), banner: wrap.querySelector('.banner'),
       sim: null, pl: null, prims: [], bbox: null, draw: null, parts: [],
-      avg: { fx: new Float64Array(8), fy: new Float64Array(8), w: 0 },
+      avg: { fx: new Float64Array(8), fy: new Float64Array(8), fz: new Float64Array(8), w: 0 },
+      is3D: false, flow: null, g: null, box3: null, lastRebuild: 0,
       since: 0, history: [], histAcc: 0, spf: 8, lines: null, needsRebuild: false, sceneVer: 0, v3: null, v3Ver: -1,
       img: null, buf: null, off: null, offCtx: null,
       px: new Float32Array(PN), py: new Float32Array(PN), page: new Uint16Array(PN), painting: false,
@@ -87,6 +98,8 @@
     return new Make(pl.nx, ny);
   }
   function newSim(r) {
+    leave3D(r);
+    if (S.wind3d && r.key === 'A' && r.v3) { newSim3D(r); return; }
     if (r.sim && r.sim.destroy) r.sim.destroy();
     r.sim = null;
     if (useGPU()) {
@@ -111,16 +124,86 @@
     clearTrails(r);
     r.banner.hidden = true;
   }
-  function dropSim(r) { if (r.sim && r.sim.destroy) r.sim.destroy(); r.sim = null; }
+  function dropSim(r) { leave3D(r); if (r.sim && r.sim.destroy) r.sim.destroy(); r.sim = null; }
+
+  // ---------- 3D wind tunnel ----------
+  const gpu3dReason = (() => {
+    if (typeof GpuLBM3D === 'undefined' || typeof Flow3D === 'undefined') return 'the 3D solver did not load';
+    try { return GpuLBM3D.unsupportedReason(document.createElement('canvas').getContext('webgl2')); } catch { return 'WebGL2 is not available'; }
+  })();
+  const latticeSpeed3 = (kmh) => Math.min(0.1, latticeSpeed(kmh));
+  const FLOW_MODE = { speed: 0, pressure: 1, vorticity: 2 }, SLICE_AXIS = { cross: 0, top: 1, side: 2, off: -1 };
+  function applyFlowSettings(r) {
+    if (!r.flow) return;
+    r.flow.mode = FLOW_MODE[S.view] ?? 0;
+    r.flow.smoke = S.particles;
+    r.flow.slice = { axis: SLICE_AXIS[S.slice], t: S.slicePos / 100 };
+  }
+  function leave3D(r) {
+    if (!r.is3D) return;
+    if (r.flow) { r.flow.destroy(); r.flow = null; }
+    if (r.v3) { r.v3.attachFlow(null); r.v3Ver = -1; }
+    if (r.sim && r.sim.destroy) r.sim.destroy();
+    r.sim = null; r.is3D = false;
+  }
+  function newSim3D(r) {
+    if (r.sim && r.sim.destroy) r.sim.destroy();
+    r.sim = null;
+    const tpl = TEMPLATES[S.tpl], sc = Voxel.scene3D(S.tpl, tpl, P(r.key));
+    const g = Voxel.gridFor(sc.pos, sc.span, CELLS3[S.quality]);
+    try { r.sim = new GpuLBM3D(r.v3.gl, g.nx, g.ny, g.nz); } catch (err) {
+      console.warn('3D solver failed', err);
+      if (S.quality !== 'low') { toast('Not enough graphics memory for that grid; using Fast.'); S.quality = 'low'; setPressed($('qualSeg'), 'q', 'low'); saveSettings(); newSim3D(r); return; }
+      toast(`3D wind could not start: ${err.message}`);
+      S.wind3d = false; saveSettings();
+      r.is3D = false; r.sim = null;
+      setMode('3d');
+      return;
+    }
+    r.is3D = true; r.g = g;
+    r.draw = new Int8Array(0); r.spf = 4; r.lines = null;
+    r.wrap.style.aspectRatio = '';
+    applyWind(r);
+    rebuild3D(r, sc, g);
+    r.sim.reset();
+    resetAverages(r);
+    r.flow = new Flow3D(r.v3, r.sim, g, r.box3);
+    applyFlowSettings(r);
+    r.v3.attachFlow(r.flow);
+    r.banner.hidden = true;
+  }
+  /** Re-voxelise the car for the 3D tunnel (restarts the solver if the tunnel's size changes). */
+  function rebuild3D(r, sc, g) {
+    const tpl = TEMPLATES[S.tpl];
+    sc = sc || Voxel.scene3D(S.tpl, tpl, P(r.key));
+    g = g || Voxel.gridFor(sc.pos, sc.span, CELLS3[S.quality]);
+    if (g.nx !== r.sim.nx || g.ny !== r.sim.ny || g.nz !== r.sim.nz) { newSim3D(r); return; }
+    const cells = Voxel.voxelize(sc.pos, sc.part, g);
+    const box = Voxel.measure(cells, g);
+    if (!(box.x1 >= 0)) Object.assign(box, { x0: g.nx * 0.3, x1: g.nx * 0.5, y1: 4, z0: g.nz * 0.4, z1: g.nz * 0.6, area: 1, length: 1 });
+    r.g = g; r.box3 = box;
+    r.bbox = { x0: box.x0, x1: box.x1, y0: 1, y1: box.y1 };
+    const seen = new Set();
+    for (const c of cells) if (c >= 2) seen.add(c);
+    r.parts = [...seen].sort();
+    r.sim.setCells(cells);
+    r.sceneVer++;
+    r.v3.setScene(`wind-${S.tpl}-${r.sceneVer}`, { pos: sc.pos, col: sc.col, sliceZ: 0 }, { x0: g.x0, x1: g.x0 + g.nx * g.s, y0: 0, y1: g.ny * g.s }, sc.span);
+    if (r.flow) { r.flow.g = g; r.flow.box = box; r.flow._sliceKey = ''; r.flow.resetSmoke(); }
+    r.lastRebuild = performance.now();
+    resetAverages(r);
+  }
 
   function applyWind(r) {
-    r.sim.setInlet(latticeSpeed(S.speed), S.angle * Math.PI / 180);
+    if (r.is3D) r.sim.setInlet(latticeSpeed3(S.speed), S.yaw * Math.PI / 180, S.angle * Math.PI / 180);
+    else r.sim.setInlet(latticeSpeed(S.speed), S.angle * Math.PI / 180);
     r.sim.movingGround = S.moving;
     resetAverages(r);
   }
 
   /** Re-rasterise the model (and the user's drawing) without restarting the airflow. */
   function rebuild(r) {
+    if (r.is3D) { rebuild3D(r); return; }
     const tpl = TEMPLATES[S.tpl], sim = r.sim;
     const sc = Geometry.scene(tpl, P(r.key), r.base, sim.ny);
     if (sc.pl.nx !== sim.nx) { newSim(r); return; } // the car ahead changes the tunnel length
@@ -144,12 +227,13 @@
   }
 
   function resetAverages(r) {
-    r.avg.fx.fill(0); r.avg.fy.fill(0); r.avg.w = 0;
+    r.avg.fx.fill(0); r.avg.fy.fill(0); r.avg.fz.fill(0); r.avg.w = 0;
     r.since = 0; r.history = []; r.histAcc = 0;
     if (r.sim) r.sim.readForces();
   }
 
   function settleSteps(r) {
+    if (r.is3D) return Math.round(SETTLE_TIME_3D * (P(r.key).carAhead ? r.box3.x1 : r.box3.x1 - r.box3.x0 + 1) / r.sim.speed);
     if (!r.bbox) return Math.round(SETTLE_TIME * r.sim.nx * 0.4 / r.sim.speed);
     // with a car ahead, its wake has to reach and pass the measured car too
     const len = r.bbox.x1 - (r.pl.lead != null ? r.base * 0.05 : r.bbox.x0) + 1;
@@ -163,6 +247,7 @@
     for (let k = 0; k < 8; k++) {
       r.avg.fx[k] += a * (F.fx[k] - r.avg.fx[k]);
       r.avg.fy[k] += a * (F.fy[k] - r.avg.fy[k]);
+      if (F.fz) r.avg.fz[k] += a * (F.fz[k] - r.avg.fz[k]);
     }
     r.avg.w = 1;
     r.histAcc += F.steps;
@@ -176,6 +261,7 @@
 
   /** Time-averaged results, as coefficients and as real-world estimates. */
   function coefficients(r) {
+    if (r.is3D) return coefficients3D(r);
     const tpl = TEMPLATES[S.tpl], sim = r.sim;
     const u0 = sim.speed, q = 0.5 * u0 * u0;
     const H = r.bbox ? r.bbox.y1 - r.bbox.y0 + 1 : 1, L = r.bbox ? r.bbox.x1 - r.bbox.x0 + 1 : 1;
@@ -190,19 +276,37 @@
     return { cd: fx / (q * H), cdown: fy / (q * L), drag: toN(fx), down: toN(fy), parts, v };
   }
 
+  /**
+   * 3D: coefficients per frontal area (the usual car convention), y is up so downforce = −fy,
+   * side force +z = towards the car's left. Real forces: C × ½ρv² × frontal area.
+   */
+  function coefficients3D(r) {
+    const u0 = r.sim.speed, q = 0.5 * u0 * u0, A = Math.max(1, r.box3.area), s = r.g.s;
+    const v = S.speed / 3.6, qReal = 0.5 * RHO_AIR * v * v;
+    const toN = (f) => f / q * s * s * qReal;
+    let fx = 0, fy = 0, fz = 0;
+    const parts = r.parts.map((k) => {
+      const leader = k === PART.LEADER;
+      if (!leader) { fx += r.avg.fx[k]; fy += r.avg.fy[k]; fz += r.avg.fz[k]; }
+      return { k, leader, drag: toN(r.avg.fx[k]), down: toN(-r.avg.fy[k]), side: toN(r.avg.fz[k]) };
+    });
+    return { cd: fx / (q * A), cdown: -fy / (q * A), cs: fz / (q * A), drag: toN(fx), down: toN(-fy), side: toN(fz), parts, v, area: A * s * s };
+  }
+
   /** The six headline numbers, signed so that "lift mode" (airfoil) reads naturally. */
   function metrics(r) {
     const c = coefficients(r), lift = !!TEMPLATES[S.tpl].liftMode;
     const s = lift ? -1 : 1;
     const down = s * c.down;
-    return { c, cd: c.cd, cl: s * c.cdown, eff: Math.abs(c.drag) > 1e-9 ? down / c.drag : 0, drag: c.drag, down, power: c.drag * c.v / 1000, ready: r.avg.w > 0 };
+    return { c, cd: c.cd, cl: s * c.cdown, eff: Math.abs(c.drag) > 1e-9 ? down / c.drag : 0, drag: c.drag, down, power: c.drag * c.v / 1000, side: c.side || 0, ready: r.avg.w > 0 };
   }
 
   // ---------- main loop ----------
   let frameNo = 0, stepCounter = 0, rateT = performance.now(), stepsPerSec = 0;
   function frame(now) {
     const list = active();
-    for (const r of list) if (r.needsRebuild) { rebuild(r); r.needsRebuild = false; }
+    // 3D re-voxelising takes ~0.1 s, so while a slider is dragged it runs at most 4× a second
+    for (const r of list) if (r.needsRebuild && (!r.is3D || now - r.lastRebuild > 250)) { rebuild(r); r.needsRebuild = false; }
     if (running) {
       for (const r of list) {
         if (r.sim.unstable) continue;
@@ -215,7 +319,7 @@
           r.sim.step(n);
           const st = r.sim.sync();
           const dt = (performance.now() - t0) * list.length;
-          r.spf = st === 'pending' || dt > 18 ? Math.max(1, r.spf * 0.85) : dt < 11 ? Math.min(400, r.spf * 1.1 + 1) : r.spf;
+          r.spf = st === 'pending' || dt > 18 ? Math.max(1, r.spf * 0.85) : dt < 11 ? Math.min(r.is3D ? 60 : 400, r.spf * 1.1 + 1) : r.spf;
         } else if (r.sim.isAsync) {
           n = r.sim.pump(); // Web Worker: steps that finished since the last frame
         } else {
@@ -224,11 +328,12 @@
         r.since += n;
         if (r === list[0]) stepCounter += n;
         absorbForces(r, n);
-        if (S.particles) advanceParticles(r, n);
+        if (r.is3D) { if (r.flow) r.flow.advance(n); } else if (S.particles) advanceParticles(r, n);
       }
     }
     if (now - rateT > 1000) { stepsPerSec = stepCounter * 1000 / (now - rateT); stepCounter = 0; rateT = now; updateChips(); }
     for (const r of list) {
+      if (r.is3D) { r.v3.render(); continue; }
       renderField(r);
       if (S.streamlines && frameNo % 8 === 0) traceStreamlines(r);
       if (S.particles) renderParticles(r);
@@ -388,22 +493,35 @@
     r.v3.updateTexture(r.off, S.particles ? r.cTrail : null, S.streamlines ? r.lines : null, sim.nx, sim.ny);
     r.v3.render();
   }
-  function setMode3d(on) {
-    if (on && !view3dOK) { toast('3D view needs WebGL2, which this browser doesn\'t have.'); on = false; }
-    S.mode3d = on; saveSettings();
-    setPressed($('modeSeg'), 'mode', on ? '3d' : '2d');
+  /** '2d', '3d' (the 2D simulation shown on the 3D car) or 'wind' (the true 3D simulation). */
+  function setMode(mode) {
+    if (mode !== '2d' && !view3dOK) { toast('3D needs WebGL2, which this browser doesn\'t have.'); mode = '2d'; }
+    if (mode === 'wind' && gpu3dReason) { toast(`3D wind needs a graphics card with WebGL2: ${gpu3dReason}.`); mode = '3d'; }
+    if (mode === 'wind' && S.compare) setCompare(false);
+    const on = mode !== '2d';
+    S.mode3d = on; S.wind3d = mode === 'wind'; saveSettings();
+    setPressed($('modeSeg'), 'mode', mode);
     $('btnResetView').hidden = !on;
     for (const r of Object.values(rigs)) {
       if (on && !r.v3) {
-        try { r.v3 = new View3D(r.wrap); } catch (err) { console.warn(err); toast('Could not start the 3D view.'); S.mode3d = false; setMode3d(false); return; }
+        try { r.v3 = new View3D(r.wrap); } catch (err) { console.warn(err); toast('Could not start the 3D view.'); setMode('2d'); return; }
       }
       r.v3Ver = -1;
       r.wrap.classList.toggle('mode3d', on);
       r.probe.hidden = true;
     }
-    updateHud();
+    document.body.classList.toggle('wind3d', S.wind3d);
+    for (const id of ['yawCtl', 'sliceCtl', 'explain3d']) $(id).hidden = !S.wind3d;
+    $('explain2d').hidden = S.wind3d;
+    for (const id of ['streamTog', 'toolSeg', 'btnClearDraw']) $(id).hidden = on;
+    $('btnCompare').disabled = S.wind3d;
+    $('angleHint').textContent = S.wind3d ? 'Air arriving from below (+) or above (−), like a crest or a gust.'
+      : 'Air arriving from below (+) or above (−), like a crest or a gust. Crosswind: switch to 3D wind.';
+    $('particlesLbl').firstChild.textContent = S.wind3d ? 'Smoke (from a rake ahead of the car) ' : 'Smoke particles ';
+    if (rigs.A.sim && S.wind3d !== rigs.A.is3D) newSim(rigs.A);
+    updateHud(); updateChips(); renderLegend(); updateResults();
   }
-  $('modeSeg').addEventListener('click', (e) => { const b = e.target.closest('button[data-mode]'); if (b) setMode3d(b.dataset.mode === '3d'); });
+  $('modeSeg').addEventListener('click', (e) => { const b = e.target.closest('button[data-mode]'); if (b) setMode(b.dataset.mode); });
   $('btnResetView').addEventListener('click', () => { for (const r of Object.values(rigs)) if (r.v3) r.v3.resetCamera(); });
 
   // ---------- streamlines ----------
@@ -607,9 +725,11 @@
   }
   $('btnCompare').addEventListener('click', () => setCompare(!S.compare));
 
-  const speedIn = $('speed'), angleIn = $('angle');
+  const speedIn = $('speed'), angleIn = $('angle'), yawIn = $('yaw');
+  const yawText = (v) => (v ? `${Math.abs(v)}° from the ${v > 0 ? 'right' : 'left'}` : 'none');
   function syncWindInputs() {
-    speedIn.value = S.speed; angleIn.value = S.angle;
+    speedIn.value = S.speed; angleIn.value = S.angle; yawIn.value = S.yaw;
+    $('yawOut').textContent = yawText(S.yaw);
     $('speedOut').textContent = `${S.speed} km/h`;
     $('angleOut').textContent = `${S.angle > 0 ? '+' : ''}${minus(S.angle)}°`;
     $('moving').checked = S.moving;
@@ -617,11 +737,31 @@
   const windChanged = () => { syncWindInputs(); for (const r of active()) applyWind(r); updateHud(); updateChips(); renderLegend(); saveSettings(); };
   speedIn.addEventListener('input', () => { S.speed = +speedIn.value; windChanged(); });
   angleIn.addEventListener('input', () => { S.angle = +angleIn.value; windChanged(); });
+  yawIn.addEventListener('input', () => { S.yaw = +yawIn.value; windChanged(); });
+  $('sliceSeg').addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-slice]'); if (!b) return;
+    S.slice = b.dataset.slice; setPressed($('sliceSeg'), 'slice', S.slice); $('slicePos').disabled = S.slice === 'off';
+    saveSettings(); applyFlowSettings(rigs.A); sliceLabel();
+  });
+  function sliceLabel() {
+    const r = rigs.A;
+    if (S.slice === 'off' || !r.flow) { $('slicePosOut').textContent = S.slice === 'off' ? '' : `${S.slicePos}%`; return; }
+    const m = r.flow.sliceInfo(), g = r.g, b = r.box3;
+    let txt;
+    if (S.slice === 'side') txt = Math.abs(m) < 0.03 ? 'centreline' : `${Math.abs(m).toFixed(2)} m to the ${m > 0 ? 'left' : 'right'}`;
+    else if (S.slice === 'top') txt = `${m.toFixed(2)} m up`;
+    else {
+      const nose = g.x0 + b.x0 * g.s, tail = g.x0 + (b.x1 + 1) * g.s;
+      txt = m < nose ? `${(nose - m).toFixed(1)} m ahead` : m > tail ? `${(m - tail).toFixed(1)} m behind the car` : `${(m - nose).toFixed(1)} m back from the nose`;
+    }
+    $('slicePosOut').textContent = txt;
+  }
+  $('slicePos').addEventListener('input', (e) => { S.slicePos = +e.target.value; applyFlowSettings(rigs.A); sliceLabel(); saveSettings(); });
   $('moving').addEventListener('change', (e) => { S.moving = e.target.checked; windChanged(); });
 
   $('viewSeg').addEventListener('click', (e) => {
     const b = e.target.closest('button[data-view]'); if (!b) return;
-    S.view = b.dataset.view; setPressed($('viewSeg'), 'view', S.view); renderLegend(); saveSettings();
+    S.view = b.dataset.view; setPressed($('viewSeg'), 'view', S.view); renderLegend(); saveSettings(); applyFlowSettings(rigs.A);
   });
   $('qualSeg').addEventListener('click', (e) => {
     const b = e.target.closest('button[data-q]'); if (!b || b.dataset.q === S.quality) return;
@@ -638,7 +778,7 @@
         : 'Runs the airflow on your graphics card: many times faster, finer grids.';
   }
   $('gpu').addEventListener('change', (e) => { S.gpu = e.target.checked; saveSettings(); for (const r of active()) newSim(r); updateChips(); });
-  $('particles').addEventListener('change', (e) => { S.particles = e.target.checked; for (const r of active()) clearTrails(r); saveSettings(); });
+  $('particles').addEventListener('change', (e) => { S.particles = e.target.checked; for (const r of active()) clearTrails(r); saveSettings(); applyFlowSettings(rigs.A); if (rigs.A.flow && S.particles) rigs.A.flow.resetSmoke(); });
   $('streamlines').addEventListener('change', (e) => { S.streamlines = e.target.checked; for (const r of active()) { r.lines = null; if (S.streamlines) traceStreamlines(r); } saveSettings(); });
 
   $('toolSeg').addEventListener('click', (e) => {
@@ -656,7 +796,12 @@
     $('playIcon').setAttribute('d', v ? 'M4 3h3v10H4zM9 3h3v10H9z' : 'M4 2.5v11l9-5.5z');
   }
   $('btnPlay').addEventListener('click', () => setRunning(!running));
-  function restartFlow() { for (const r of active()) { r.sim.reset(); resetAverages(r); clearTrails(r); initParticles(r); r.banner.hidden = true; } }
+  function restartFlow() {
+    for (const r of active()) {
+      r.sim.reset(); resetAverages(r); r.banner.hidden = true;
+      if (r.is3D) { if (r.flow) r.flow.resetSmoke(); } else { clearTrails(r); initParticles(r); }
+    }
+  }
   $('btnReset').addEventListener('click', restartFlow);
   document.addEventListener('keydown', (e) => {
     if (e.target.closest('input, textarea, select, button')) return;
@@ -666,8 +811,13 @@
 
   // ---------- read-outs ----------
   function updateHud() {
-    const wind = `${S.speed} km/h${S.angle ? ` · flow ${S.angle > 0 ? '+' : '−'}${Math.abs(S.angle)}°` : ''} · road ${S.moving ? 'moving' : 'still'}`;
-    for (const r of Object.values(rigs)) { r.nm.textContent = TEMPLATES[S.tpl].name; r.wind.textContent = S.mode3d ? `${wind} · airflow shown on the simulated slice` : wind; }
+    const yaw = S.wind3d && S.yaw ? ` · crosswind ${yawText(S.yaw)}` : '';
+    const wind = `${S.speed} km/h${S.angle ? ` · flow ${S.angle > 0 ? '+' : '−'}${Math.abs(S.angle)}°` : ''}${yaw} · road ${S.moving ? 'moving' : 'still'}`;
+    for (const r of Object.values(rigs)) {
+      r.nm.textContent = TEMPLATES[S.tpl].name;
+      r.wind.textContent = S.wind3d ? `${wind} · full 3D airflow` : S.mode3d ? `${wind} · airflow shown on the simulated slice` : wind;
+    }
+    if (S.wind3d) sliceLabel();
   }
 
   function fmtK(n) { return n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : `${Math.round(n)}`; }
@@ -676,9 +826,10 @@
     if (!r.sim) return;
     const len = r.bbox ? r.bbox.x1 - r.bbox.x0 + 1 : 1;
     const reSim = r.sim.speed * len / r.sim.nu;
-    const reReal = (S.speed / 3.6) * len * r.pl.s / NU_AIR;
-    $('chips').innerHTML = `<span class="chip"><b>${r.sim.isGPU ? 'GPU' : r.sim.isAsync ? 'CPU worker' : 'CPU'}</b> solver</span>` +
-      `<span class="chip">Grid <b>${r.sim.nx}×${r.sim.ny}</b></span>` +
+    const reReal = (S.speed / 3.6) * len * (r.is3D ? r.g.s : r.pl.s) / NU_AIR;
+    const grid = r.is3D ? `${r.sim.nx}×${r.sim.ny}×${r.sim.nz}</b> (${(r.sim.N / 1e6).toFixed(2)} M cells)` : `${r.sim.nx}×${r.sim.ny}</b>`;
+    $('chips').innerHTML = `<span class="chip"><b>${r.is3D ? '3D GPU' : r.sim.isGPU ? 'GPU' : r.sim.isAsync ? 'CPU worker' : 'CPU'}</b> solver</span>` +
+      `<span class="chip">Grid <b>${grid}</span>` +
       `<span class="chip"><b>${Math.round(stepsPerSec).toLocaleString('en')}</b> steps/s</span>` +
       `<span class="chip">Reynolds <b>${fmtK(reSim)}</b> sim · <b>${fmtK(reReal)}</b> real</span>`;
   }
@@ -687,7 +838,7 @@
     const L = {
       speed: ['Air speed', '0', `${Math.round(SPEED_RANGE * S.speed)} km/h`, Colormaps.css.speed],
       pressure: ['Pressure', 'suction', 'pushing', Colormaps.css.div],
-      vorticity: ['Swirl (vorticity)', 'one way', 'the other way', Colormaps.css.div],
+      vorticity: [S.wind3d ? 'Swirl around the slice\'s axis' : 'Swirl (vorticity)', 'one way', 'the other way', Colormaps.css.div],
     }[S.view];
     $('legend').innerHTML = `<span class="ttl">${L[0]}</span><span>${L[1]}</span><span class="bar" style="background:${L[3]}"></span><span>${L[2]}</span>`;
   }
@@ -696,14 +847,18 @@
   const fmtKg = (n) => minus(`${Math.round(n / 9.81).toLocaleString('en')} kg`);
 
   function figDefs(a) {
-    const tpl = TEMPLATES[S.tpl], lift = !!tpl.liftMode;
+    const tpl = TEMPLATES[S.tpl], lift = !!tpl.liftMode, d3 = rigs.A.is3D;
+    const area = d3 && a.c.area ? `${a.c.area.toFixed(2)} m²` : '';
+    const last = d3 && S.yaw
+      ? { k: 'side', label: 'Side force', fmt: (v) => fmtN(Math.abs(v)), sub: a.ready ? `pushing the car to its ${a.side >= 0 ? 'left' : 'right'}` : '', cls: '', better: -1 }
+      : { k: 'power', label: 'Power lost to drag', fmt: (v) => `${Math.round(v)} kW`, sub: a.ready ? `≈ ${Math.round(a.power * 1000 / 745.7)} hp` : '', cls: '', better: -1 };
     return [
-      { k: 'cd', label: 'Drag coefficient', fmt: (v) => v.toFixed(2), sub: '2D, per frontal height', cls: 'drag', better: -1 },
-      { k: 'cl', label: lift ? 'Lift coefficient' : 'Downforce coefficient', fmt: (v) => minus(v.toFixed(2)), sub: lift ? 'per chord length' : (a.ready && a.cl < 0 ? 'negative: the body lifts' : 'per car length'), cls: 'down', better: 1 },
+      { k: 'cd', label: 'Drag coefficient', fmt: (v) => v.toFixed(2), sub: d3 ? `3D, per frontal area ${area}` : '2D, per frontal height', cls: 'drag', better: -1 },
+      { k: 'cl', label: lift ? 'Lift coefficient' : 'Downforce coefficient', fmt: (v) => minus(v.toFixed(2)), sub: a.ready && a.cl < 0 && !lift ? 'negative: the body lifts' : d3 ? 'per frontal area' : lift ? 'per chord length' : 'per car length', cls: 'down', better: 1 },
       { k: 'eff', label: lift ? 'Lift ÷ drag' : 'Downforce ÷ drag', fmt: (v) => minus(v.toFixed(2)), sub: 'higher is more efficient', cls: '', better: 1 },
-      { k: 'drag', label: 'Drag force', fmt: fmtN, sub: `at ${S.speed} km/h, ${widthOf('A')} m wide`, cls: 'drag', better: -1 },
+      { k: 'drag', label: 'Drag force', fmt: fmtN, sub: d3 ? `at ${S.speed} km/h` : `at ${S.speed} km/h, ${widthOf('A')} m wide`, cls: 'drag', better: -1 },
       { k: 'down', label: lift ? 'Lift' : 'Downforce', fmt: fmtKg, sub: a.ready && a.down < 0 ? (lift ? 'pushing down' : 'pulling up (lift)') : 'as weight on the tyres', cls: 'down', better: 1 },
-      { k: 'power', label: 'Power lost to drag', fmt: (v) => `${Math.round(v)} kW`, sub: a.ready ? `≈ ${Math.round(a.power * 1000 / 745.7)} hp` : '', cls: '', better: -1 },
+      last,
     ];
   }
 
@@ -727,6 +882,12 @@
       return `<div class="fig ${f.cls}"><span>${f.label}${b ? ' · A' : ''}</span><b>${va}</b>${sub}</div>`;
     }).join('');
 
+    const n3 = $('note3d');
+    n3.hidden = !rigs.A.is3D;
+    if (rigs.A.is3D) {
+      const cm = Math.round(rigs.A.g.s * 100);
+      n3.textContent = `3D grid: ${cm} cm per cell. Thin parts (wings, the floor, the gap under the car) are only a cell or two thick at this size, so the 3D tunnel shows the overall flow, wake and crosswind well but under-predicts downforce. Use 2D for wing and floor studies, and Detailed for the finest 3D grid.`;
+    }
     const r = rigs[editKey()], m = r === rigs.A ? a : b;
     $('partsTitle').textContent = S.compare ? `Where the forces come from · setup ${r.key}` : 'Where the forces come from';
     const c = m.c;
@@ -843,9 +1004,9 @@
     for (const r of list) {
       const m = metrics(r);
       runs.push({
-        n: (runs.at(-1)?.n || 0) + 1, model: tpl.name + (S.compare ? ` (${r.key})` : ''), setup: setupSummary(r), speed: S.speed, angle: S.angle,
+        n: (runs.at(-1)?.n || 0) + 1, model: tpl.name + (S.compare ? ` (${r.key})` : '') + (r.is3D ? ' · 3D' : ''), setup: setupSummary(r) + (r.is3D && S.yaw ? ` · crosswind ${yawText(S.yaw)}` : ''), speed: S.speed, angle: S.angle,
         cd: +m.cd.toFixed(3), cdown: +m.cl.toFixed(3), drag: Math.round(m.drag), downKg: Math.round(m.down / 9.81), eff: +m.eff.toFixed(2),
-        lift: !!tpl.liftMode, grid: `${r.sim.nx}×${r.sim.ny}`, settled: r.since >= settleSteps(r), refCd: P(r.key).refCd || null,
+        lift: !!tpl.liftMode, grid: r.is3D ? `${r.sim.nx}×${r.sim.ny}×${r.sim.nz}` : `${r.sim.nx}×${r.sim.ny}`, settled: r.since >= settleSteps(r), refCd: P(r.key).refCd || null,
       });
     }
     store.set('runs', runs);
@@ -883,7 +1044,8 @@
 
   // ---------- share: setup codes in the page link ----------
   // Format (letters, digits and hyphens only, so it fits in a #link):
-  //   <model>-<speed>-<angle>-<road 0/1>-a-<setup A values…>[-b-<setup B values…>]
+  //   <model>-<speed>-<angle>-<road 0/1>-a-<setup A values…>[-b-<setup B values…>][-w-<crosswind°>]
+  // A trailing "w" means the 3D wind tunnel (never together with B: no Compare A/B in 3D).
   // Values follow the template's control order; toggles 0/1, choices by index,
   // fractional sliders ×100, negative numbers with an "n" prefix.
   const num = (v) => (v < 0 ? `n${-v}` : String(v));
@@ -896,7 +1058,7 @@
       if (c.type === 'choice') return Math.max(0, c.options.findIndex((o) => o[0] === v));
       return num(Math.round(c.step < 1 ? v * 100 : v));
     }).join('-');
-    return [S.tpl, num(S.speed), num(S.angle), S.moving ? 1 : 0, 'a', vals('A')].concat(S.compare ? ['b', vals('B')] : []).join('-');
+    return [S.tpl, num(S.speed), num(S.angle), S.moving ? 1 : 0, 'a', vals('A')].concat(S.compare ? ['b', vals('B')] : [], S.wind3d ? ['w', num(S.yaw)] : []).join('-');
   }
   function decodeSetup(code) {
     try {
@@ -919,12 +1081,16 @@
       const A = read();
       let B = null;
       if (t[i] === 'b') { i++; B = read(); }
-      return { tpl: id, speed: clamp(Math.round(unnum(t[1]) / 10) * 10, 60, 340), angle: clamp(unnum(t[2]), -10, 10), moving: t[3] === '1', A, B };
+      let wind = false, yaw = 0;
+      if (t[i] === 'w') { wind = true; yaw = clamp(unnum(t[i + 1]), -20, 20); }
+      return { tpl: id, speed: clamp(Math.round(unnum(t[1]) / 10) * 10, 60, 340), angle: clamp(unnum(t[2]), -10, 10), moving: t[3] === '1', A, B: wind ? null : B, wind, yaw };
     } catch { return null; }
   }
   let lastHash = '';
   function adoptSetup(d) {
     S.tpl = d.tpl; S.speed = d.speed; S.angle = d.angle; S.moving = d.moving;
+    S.yaw = d.yaw || 0;
+    if (d.wind) { S.wind3d = true; S.mode3d = true; } else if (S.wind3d) S.wind3d = false;
     params.A[d.tpl] = d.A;
     if (d.B) params.B[d.tpl] = d.B;
     S.compare = !!d.B; S.editing = 'A';
@@ -935,6 +1101,7 @@
     renderModels(); syncWindInputs(); renderLegend();
     newSim(rigs.A);
     setCompare(S.compare);
+    setMode(S.wind3d ? 'wind' : S.mode3d ? '3d' : '2d');
     updateHud(); updateChips();
   }
   function setHash(code) {
@@ -964,13 +1131,13 @@
   // ---------- report & JSON ----------
   function buildReport() {
     const tpl = TEMPLATES[S.tpl], a = metrics(rigs.A), b = S.compare && rigs.B.sim ? metrics(rigs.B) : null;
-    const sim = rigs.A.sim, solver = sim.isGPU ? 'GPU' : sim.isAsync ? 'CPU worker' : 'CPU';
-    const L = [`# AeroLab report: ${tpl.name}`, '',
-      `${new Date().toISOString().slice(0, 10)} · AeroLab v0.5 · ${solver} solver, grid ${sim.nx}×${sim.ny} · ${rigs.A.status.textContent}`, '',
-      `**Wind:** ${S.speed} km/h, flow angle ${S.angle}°, road ${S.moving ? 'moving' : 'still'}`,
+    const sim = rigs.A.sim, d3 = rigs.A.is3D, solver = d3 ? '3D GPU' : sim.isGPU ? 'GPU' : sim.isAsync ? 'CPU worker' : 'CPU';
+    const L = [`# AeroLab report: ${tpl.name}${d3 ? ' (3D)' : ''}`, '',
+      `${new Date().toISOString().slice(0, 10)} · AeroLab v0.6 · ${solver} solver, grid ${d3 ? `${sim.nx}×${sim.ny}×${sim.nz}` : `${sim.nx}×${sim.ny}`} · ${rigs.A.status.textContent}`, '',
+      `**Wind:** ${S.speed} km/h, flow angle ${S.angle}°${d3 ? `, crosswind ${yawText(S.yaw)}` : ''}, road ${S.moving ? 'moving' : 'still'}`,
       `**Setup${b ? ' A' : ''}:** ${setupSummary(rigs.A) || 'default'}`];
     if (b) L.push(`**Setup B:** ${setupSummary(rigs.B) || 'default'}`);
-    L.push('', '## Results (2D estimates)', '');
+    L.push('', d3 ? '## Results (3D simulation)' : '## Results (2D estimates)', '');
     const defs = figDefs(a);
     if (b) {
       L.push('| Measure | A | B | Change |', '| --- | ---: | ---: | ---: |');
@@ -983,10 +1150,10 @@
       L.push('| Measure | Value |', '| --- | ---: |');
       for (const f of defs) L.push(`| ${f.label} | ${a.ready ? f.fmt(a[f.k]) : '—'} |`);
     }
-    if (P('A').refCd > 0) L.push('', `Published 3D drag coefficient: ${P('A').refCd} (AeroLab's 2D value is per frontal height of a side slice, so compare rankings across cars rather than the numbers).`);
+    if (P('A').refCd > 0) L.push('', d3 ? `Published drag coefficient: ${P('A').refCd}.` : `Published 3D drag coefficient: ${P('A').refCd} (AeroLab's 2D value is per frontal height of a side slice, so compare rankings across cars rather than the numbers).`);
     L.push('', `## Forces by part${b ? ' (setup A)' : ''}`, '', '| Part | Drag | Downforce |', '| --- | ---: | ---: |');
     for (const p of a.c.parts) if (!p.leader) L.push(`| ${partName(p.k)} | ${fmtN(p.drag)} | ${fmtKg(tpl.liftMode ? -p.down : p.down)} |`);
-    L.push('', '_A 2D side slice: trust the trends, not the absolute numbers. Forces assume the car\'s real width._', '', `Setup code: \`${encodeSetup()}\``);
+    L.push('', d3 ? '_A coarse 3D grid (a few cm per cell): trust the trends; absolute drag reads high at low resolution._' : '_A 2D side slice: trust the trends, not the absolute numbers. Forces assume the car\'s real width._', '', `Setup code: \`${encodeSetup()}\``);
     return L.join('\n');
   }
   $('btnReport').addEventListener('click', async () => {
@@ -995,7 +1162,7 @@
   });
   $('btnJson').addEventListener('click', async () => {
     if (!runs.length) { toast('No runs to copy yet'); return; }
-    try { await navigator.clipboard.writeText(JSON.stringify({ app: 'AeroLab', version: '0.5', runs }, null, 1)); toast('Run log copied as JSON'); } catch { toast('Copy was blocked by the browser'); }
+    try { await navigator.clipboard.writeText(JSON.stringify({ app: 'AeroLab', version: '0.6', runs }, null, 1)); toast('Run log copied as JSON'); } catch { toast('Copy was blocked by the browser'); }
   });
   $('jsonIn').addEventListener('change', async (e) => {
     const file = e.target.files && e.target.files[0];
@@ -1066,10 +1233,12 @@
   syncGpuToggle();
   $('particles').checked = S.particles;
   $('streamlines').checked = S.streamlines;
+  setPressed($('sliceSeg'), 'slice', S.slice);
+  $('slicePos').value = S.slicePos; $('slicePos').disabled = S.slice === 'off';
   renderLegend();
   newSim(rigs.A);
   setCompare(S.compare);
-  setMode3d(!!S.mode3d);
+  setMode(S.wind3d ? 'wind' : S.mode3d ? '3d' : '2d');
   updateHud();
   updateChips();
   renderRuns();

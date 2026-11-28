@@ -1,9 +1,10 @@
 /*
  * AeroLab — 3D view (WebGL2, no libraries).
  *
- * Shows the car in 3D with the live airflow painted on a plane through it: the slice
- * the 2D solver actually simulates. The physics stays 2D; this view makes it easy to
- * see where that slice sits on a real car.
+ * Shows the car in 3D with the airflow around it. Two kinds of flow picture:
+ *   - 2D mode: the 2D solver's picture painted on the plane it simulates (a slice of the car);
+ *   - 3D tunnel mode: a Flow3D attached with attachFlow() draws slices and smoke straight
+ *     from the 3D solver's textures (same WebGL context, so this.gl is shared with it).
  *
  * Built-in cars are made 3D by extruding each 2D part across a realistic width
  * (an F1 body is narrow, its front wing wide, its wheels at the sides). Imported
@@ -15,28 +16,7 @@
 (function (root) {
   'use strict';
 
-  const { PART } = root.Geometry;
-
-  // Widths in metres for extruding built-in templates. wheelOuter = outer face of the tyres.
-  const WIDTHS = {
-    f1: { body: 0.9, fwing: 1.9, rwing: 1.0, wheelOuter: 1.0, tyre: 0.37 },
-    supercar: { body: 1.95, fwing: 1.6, rwing: 1.5, wheelOuter: 0.99, tyre: 0.3 },
-    road: { body: 1.82, fwing: 1.6, rwing: 1.4, wheelOuter: 0.93, tyre: 0.24 },
-    ahmed: { body: 0.389 },
-    cylinder: { body: 1.6 },
-    airfoil: { body: 2.4 },
-  };
-  // Body shaping so extruded cars read as cars, not slabs: `plan(x)` narrows the nose and tail
-  // seen from above, `tumble` narrows the cabin towards the roof (fraction kept at the top).
-  const smooth = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
-  const SHAPE = {
-    f1: { plan: (x) => (0.32 + 0.68 * smooth(0.5, 1.9, x)) * (1 - 0.5 * smooth(4.2, 5.15, x)) },
-    supercar: { plan: (x) => (0.8 + 0.2 * smooth(0, 0.9, x)) * (1 - 0.12 * smooth(4.0, 4.6, x)), tumble: 0.62, belt: 0.62 },
-    road: { plan: (x) => (0.84 + 0.16 * smooth(0, 0.8, x)) * (1 - 0.1 * smooth(4.2, 4.7, x)), tumble: 0.72, belt: 0.78 },
-  };
-  const COLORS = {
-    body: [0.83, 0.85, 0.88], wing: [0.95, 0.96, 0.97], wheel: [0.07, 0.08, 0.09], rim: [0.55, 0.58, 0.62], drawn: [1, 0.36, 0.27],
-  };
+  const { extrude, normals } = root.Voxel;
 
   // ---------- tiny matrix helpers (column-major, like WebGL) ----------
   function perspective(fovy, aspect, near, far) {
@@ -115,99 +95,6 @@ void main() {
   o = vec4(c, 1.0);
 }`;
 
-  // ---------- geometry builders (triangle soups: position, normal, colour) ----------
-  class Soup {
-    constructor() { this.p = []; this.c = []; }
-    tri(a, b, c, col) { this.p.push(...a, ...b, ...c); this.c.push(...col, ...col, ...col); }
-    quad(a, b, c, d, col) { this.tri(a, b, c, col); this.tri(a, c, d, col); }
-    /** A 2D outline (metres, x/y) extruded between z0 and z1. */
-    prism(pts, z0, z1, col) {
-      if (pts.length < 3) return;
-      for (const [a, b, c] of root.Mesh.triangulate(pts)) {
-        this.tri([pts[a][0], pts[a][1], z0], [pts[b][0], pts[b][1], z0], [pts[c][0], pts[c][1], z0], col);
-        this.tri([pts[a][0], pts[a][1], z1], [pts[c][0], pts[c][1], z1], [pts[b][0], pts[b][1], z1], col);
-      }
-      for (let i = 0; i < pts.length; i++) {
-        const p = pts[i], q = pts[(i + 1) % pts.length];
-        this.quad([p[0], p[1], z0], [q[0], q[1], z0], [q[0], q[1], z1], [p[0], p[1], z1], col);
-      }
-    }
-    /** A wheel or cylinder: axis along z. */
-    cylinder(cx, cy, r, z0, z1, col, capCol = col, seg = 32) {
-      for (let k = 0; k < seg; k++) {
-        const a0 = 2 * Math.PI * k / seg, a1 = 2 * Math.PI * (k + 1) / seg;
-        const p0 = [cx + r * Math.cos(a0), cy + r * Math.sin(a0)], p1 = [cx + r * Math.cos(a1), cy + r * Math.sin(a1)];
-        this.quad([p0[0], p0[1], z0], [p1[0], p1[1], z0], [p1[0], p1[1], z1], [p0[0], p0[1], z1], col);
-        this.tri([cx, cy, z0], [p1[0], p1[1], z0], [p0[0], p0[1], z0], capCol);
-        this.tri([cx, cy, z1], [p0[0], p0[1], z1], [p1[0], p1[1], z1], capCol);
-      }
-    }
-    /** A thick line (pylon, spoiler) as a thin box. */
-    beam(a, b, w, z0, z1, col) {
-      const dx = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dx, dy) || 1, hw = Math.max(w, 0.03) / 2;
-      const nx = -dy / l * hw, ny = dx / l * hw;
-      this.prism([[a[0] + nx, a[1] + ny], [b[0] + nx, b[1] + ny], [b[0] - nx, b[1] - ny], [a[0] - nx, a[1] - ny]], z0, z1, col);
-    }
-  }
-
-  /** 3D version of a built-in template's primitives. */
-  function extrude(tplId, prims) {
-    const W = WIDTHS[tplId] || { body: 1.8 };
-    const s = new Soup();
-    for (const pr of prims) {
-      const kind = pr.orig ?? pr.part, lead = pr.part === PART.LEADER;
-      const dim = (col) => (lead ? col.map((v) => v * 0.7) : col);
-      if (pr.kind === 'poly') {
-        const w = kind === PART.FWING ? W.fwing : kind === PART.RWING ? W.rwing : W.body;
-        const start = s.p.length;
-        s.prism(pr.pts, -w / 2, w / 2, dim(kind === PART.BODY ? COLORS.body : COLORS.wing));
-        const sh = SHAPE[tplId];
-        if (sh && kind === PART.BODY) {
-          const shift = lead ? -(pr.pts[0][0] - (prims.find((q) => q.part !== PART.LEADER && q.kind === 'poly' && (q.orig ?? q.part) === PART.BODY) || pr).pts[0][0]) : 0;
-          let top = 0, bottom = Infinity;
-          for (const [, y] of pr.pts) { top = Math.max(top, y); bottom = Math.min(bottom, y); }
-          for (let i = start; i < s.p.length; i += 3) {
-            const x = s.p[i] + shift, y = s.p[i + 1];
-            let f = sh.plan(x);
-            if (sh.tumble) f *= 1 - (1 - sh.tumble) * smooth(bottom + (top - bottom) * sh.belt, top, y);
-            s.p[i + 2] *= f;
-          }
-        }
-      } else if (pr.kind === 'circle') {
-        if (kind === PART.WHEEL) {
-          const zc = W.wheelOuter - W.tyre / 2;
-          for (const side of [-1, 1]) {
-            s.cylinder(pr.cx, pr.cy, pr.r, side * zc - W.tyre / 2, side * zc + W.tyre / 2, dim(COLORS.wheel), dim(COLORS.wheel));
-            const face = side * (zc + W.tyre / 2 + 0.002);
-            s.cylinder(pr.cx, pr.cy, pr.r * 0.6, face, face + side * 0.004, dim(COLORS.rim), dim(COLORS.rim), 24);
-          }
-        } else s.cylinder(pr.cx, pr.cy, pr.r, -W.body / 2, W.body / 2, dim(COLORS.body));
-      } else if (pr.kind === 'stroke' && pr.w > 0) {
-        if (pr.visualOnly) { // wing pylons: two thin plates
-          const z = (W.rwing || 1) * 0.28;
-          for (const side of [-1, 1]) s.beam(pr.pts[0], pr.pts[pr.pts.length - 1], pr.w, side * z - 0.012, side * z + 0.012, dim(COLORS.wing));
-        } else {
-          const w = (kind === PART.BODY ? W.body * 0.8 : W.rwing || W.body);
-          for (let i = 0; i + 1 < pr.pts.length; i++) s.beam(pr.pts[i], pr.pts[i + 1], pr.w, -w / 2, w / 2, dim(COLORS.wing));
-        }
-      }
-    }
-    return { pos: Float32Array.from(s.p), col: Float32Array.from(s.c), sliceZ: 0 };
-  }
-
-  /** Flat normals for a triangle soup. */
-  function normals(pos) {
-    const n = new Float32Array(pos.length);
-    for (let i = 0; i < pos.length; i += 9) {
-      const ux = pos[i + 3] - pos[i], uy = pos[i + 4] - pos[i + 1], uz = pos[i + 5] - pos[i + 2];
-      const vx = pos[i + 6] - pos[i], vy = pos[i + 7] - pos[i + 1], vz = pos[i + 8] - pos[i + 2];
-      let x = uy * vz - uz * vy, y = uz * vx - ux * vz, z = ux * vy - uy * vx;
-      const l = Math.hypot(x, y, z) || 1; x /= l; y /= l; z /= l;
-      for (let k = 0; k < 9; k += 3) { n[i + k] = x; n[i + k + 1] = y; n[i + k + 2] = z; }
-    }
-    return n;
-  }
-
   // ---------- the view ----------
   class View3D {
     static isSupported() {
@@ -235,6 +122,7 @@ void main() {
       this.texCanvas = document.createElement('canvas');
       this.texCtx = this.texCanvas.getContext('2d');
       this.sceneKey = null;
+      this.flow = null;
       this.cam = { yaw: -0.62, pitch: 0.32, dist: 9, target: [2.5, 0.5, 0] };
       this._defaultCam = null;
       this._bindInput();
@@ -277,7 +165,7 @@ void main() {
     setScene(key, model, tunnel, span) {
       if (key === this.sceneKey) return;
       this.sceneKey = key;
-      const col = model.col || (() => { const c = new Float32Array(model.pos.length); for (let i = 0; i < c.length; i += 3) c.set(COLORS.body, i); return c; })();
+      const col = model.col || (() => { const c = new Float32Array(model.pos.length); for (let i = 0; i < c.length; i += 3) c.set(root.Voxel.COLORS.body, i); return c; })();
       this._free(this.buf.mesh);
       this.buf.mesh = this._vao(this.mesh, [['aPos', model.pos, 3], ['aNor', normals(model.pos), 3], ['aCol', col, 3]]);
       // Show the part of the slice around the car (the full tunnel is much taller and longer).
@@ -342,13 +230,19 @@ void main() {
       draw(this.mesh, this.buf.mesh, (u) => { gl.uniformMatrix4fv(u.uVP, false, vp); gl.uniform3fv(u.uEye, eye); });
       gl.enable(gl.BLEND);
       gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
-      gl.depthMask(false);
-      gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.tex);
-      draw(this.plane, this.buf.plane, (u) => { gl.uniformMatrix4fv(u.uVP, false, vp); gl.uniform1i(u.uTex, 0); gl.uniform4fv(u.uBox, this.uvBox); });
-      gl.depthMask(true);
+      if (this.flow) this.flow.draw(vp);
+      else if (this.buf.plane) {
+        gl.depthMask(false);
+        gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.tex);
+        draw(this.plane, this.buf.plane, (u) => { gl.uniformMatrix4fv(u.uVP, false, vp); gl.uniform1i(u.uTex, 0); gl.uniform4fv(u.uBox, this.uvBox); });
+        gl.depthMask(true);
+      }
       gl.disable(gl.BLEND);
       gl.bindVertexArray(null);
     }
+
+    /** Show a 3D flow (Flow3D) instead of the 2D slice; pass null to go back. */
+    attachFlow(flow) { this.flow = flow; }
 
     resetCamera() { if (this._defaultCam) this.cam = { ...this._defaultCam, target: this._defaultCam.target.slice() }; }
 

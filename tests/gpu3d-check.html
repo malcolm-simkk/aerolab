@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8"><title>AeroLab 3D solver check</title>
+<style>body{font:15px/1.5 system-ui,sans-serif;margin:24px;max-width:72ch}pre{background:#f3f4f6;padding:12px;border-radius:8px;white-space:pre-wrap}</style></head>
+<body>
+<h1>3D solver check: GPU vs CPU</h1>
+<p>Runs small 3D cases on the reference CPU solver (lbm3d.js) and the GPU solver (lbm3d-gpu.js) and compares the flow fields and forces. Open in a browser with a graphics card.</p>
+<pre id="out">Running…</pre>
+<script src="../js/geometry.js"></script>
+<script src="../js/mesh.js"></script>
+<script src="../js/voxel.js"></script>
+<script src="../js/lbm3d.js"></script>
+<script src="../js/lbm3d-gpu.js"></script>
+<script>
+{
+  const out = document.getElementById('out');
+  const log = (s) => { out.textContent = (out.textContent === 'Running…' ? '' : out.textContent) + s + '\n'; };
+  const results = [];
+  const gl = document.createElement('canvas').getContext('webgl2');
+  function compare(id, params, cellsPerCar, steps, yawDeg) {
+    const tpl = Geometry.TEMPLATES[id];
+    const sc = Voxel.scene3D(id, tpl, { ...tpl.defaults, ...params });
+    const g = Voxel.gridFor(sc.pos, sc.span, cellsPerCar);
+    const cells = Voxel.voxelize(sc.pos, sc.part, g);
+    const a = new LBM3D(g.nx, g.ny, g.nz), b = new GpuLBM3D(gl, g.nx, g.ny, g.nz);
+    for (const s of [a, b]) { s.setCells(cells); s.setInlet(0.1, yawDeg * Math.PI / 180, 0); s.reset(); }
+    a.step(steps); const Fa = a.readForces();
+    b.step(steps); b.syncNow(); const Fb = b.readForces();
+    const M = b.readMacro();
+    let du = 0;
+    for (let c = 0; c < a.N; c++) {
+      if (a.cell[c]) continue;
+      du = Math.max(du, Math.abs(a.rho[c] - M[c * 4]), Math.abs(a.ux[c] - M[c * 4 + 1]), Math.abs(a.uy[c] - M[c * 4 + 2]), Math.abs(a.uz[c] - M[c * 4 + 3]));
+    }
+    let ax = 0, bx = 0, az = 0, bz = 0;
+    for (let k = 2; k < 7; k++) { ax += Fa.fx[k]; bx += Fb.fx[k]; az += Fa.fz[k]; bz += Fb.fz[k]; }
+    const rel = Math.abs(ax - bx) / Math.abs(ax);
+    const ok = du < 2e-3 && rel < 0.02 && Math.abs(az - bz) <= 1e-3 * Math.abs(ax) + 0.02 * Math.abs(az);
+    log(`${ok ? 'PASS' : 'FAIL'} ${id} ${g.nx}×${g.ny}×${g.nz}, yaw ${yawDeg}°, ${steps} steps: max field diff ${du.toExponential(2)}, drag diff ${(rel * 100).toFixed(2)}%, side force ${az.toExponential(2)} vs ${bz.toExponential(2)}`);
+    results.push(ok);
+    b.destroy();
+  }
+  setTimeout(() => {
+    try {
+      const why = GpuLBM3D.unsupportedReason(gl);
+      if (why) { log('3D GPU solver not supported here: ' + why); window.result = { skipped: true }; return; }
+      compare('road', {}, 16, 60, 0);
+      compare('f1', {}, 16, 60, 8);
+      log(results.every(Boolean) ? '\nall checks passed' : '\nSOME CHECKS FAILED');
+      window.result = { pass: results.every(Boolean) };
+    } catch (e) { log('ERROR ' + e.message); window.result = { pass: false, error: e.message }; }
+  }, 50);
+}
+</script>
+</body>
+</html>

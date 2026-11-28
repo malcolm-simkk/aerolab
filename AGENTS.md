@@ -7,11 +7,13 @@ Read this whole file before changing anything.
 
 **AeroLab** is a browser wind tunnel for cars, built by Malcolm Sim (UNIMAS) as a portfolio project.
 Users pick a car (F1, supercar, road car) or a reference shape, change its setup (wing angles, ride
-height, DRS…) and the wind (speed, angle, moving road), and watch live airflow plus drag/downforce numbers.
+height, DRS…) and the wind (speed, angle, crosswind, moving road), and watch live airflow plus drag/downforce numbers.
+Three modes: **2D** (side-slice simulation), **3D view** (the same 2D simulation painted on a plane through the 3D car)
+and **3D wind** (a full 3D simulation on the graphics card, with slices and smoke).
 
 - Look and feel: a **professional engineering tool** (calm, precise, numbers first), not a game.
 - Scope: both **F1/open-wheel** and **road/supercars**.
-- Honesty matters: the README and UI state the limits of a 2D simulation. Never present 2D numbers as real-car values.
+- Honesty matters: the README and UI state the limits of a 2D simulation and of the coarse 3D grid. Never present either as real-car values.
 
 ## Run it
 
@@ -20,12 +22,13 @@ No build step, no dependencies. Plain HTML/CSS/JS loaded with classic `<script>`
 ```bash
 python3 -m http.server 8000     # then open http://localhost:8000
 # or just double-click index.html (works from file:// too)
-npm test                        # model-import checks, then physics checks (a few minutes)
+npm test                        # model import, 2D physics, then 3D checks (several minutes)
 npm run test:quick              # model-import checks only (seconds)
+npm run test:3d                 # 3D voxeliser + CPU 3D solver checks (~2 minutes)
 ```
 
-**Always run `npm test` before you finish a task that touches `js/lbm.js`, `js/geometry.js` or `js/mesh.js`.** All checks must pass (`npm run test:mesh` alone takes seconds).
-**If you change physics in one solver, change the other the same way** and open `tests/gpu-check.html` to confirm they still agree.
+**Always run `npm test` before you finish a task that touches `js/lbm.js`, `js/geometry.js`, `js/mesh.js`, `js/voxel.js` or `js/lbm3d.js`.** All checks must pass (`npm run test:mesh` alone takes seconds).
+**If you change physics in one solver, change its twin the same way** and open the browser check page to confirm they still agree: `lbm.js` ↔ `lbm-gpu.js` (`tests/gpu-check.html`), `lbm3d.js` ↔ `lbm3d-gpu.js` (`tests/gpu3d-check.html`).
 
 ## Files
 
@@ -40,10 +43,17 @@ npm run test:quick              # model-import checks only (seconds)
 | `js/mesh.js` | 3D model import: STL (binary/ASCII), OBJ, GLB parsers; axis + unit detection; side profile as a centre slice (`loops`) or full outline (`tris`); `makeTemplate()`; a generated sample car. UMD-style. |
 | `js/colormaps.js` | Colour lookup tables for the field views. |
 | `js/view3d.js` | `View3D`: the 3D view, a small WebGL2 renderer written from scratch (no Three.js). Extrudes built-in templates to 3D with per-part widths and body shaping, draws imported meshes via `Mesh.transform3D`, and paints the live flow on the slice plane. Orbit / zoom / pinch / double-click reset. |
+| `js/voxel.js` | 3D geometry: extrudes the 2D templates into 3D cars (per-part widths, plan/tumble shaping), `scene3D()`, `gridFor()` (tunnel size around a car), `voxelize()` (triangles → cells), `finish()` (road layer, gap, pocket sealing), `measure()` (frontal area, extent). UMD-style, used by `view3d.js` too. |
+| `js/lbm3d.js` | `LBM3D`: the CPU **reference** 3D solver (D3Q19, same physics as `lbm.js`). Far too slow for the app; it exists for the Node tests and as the reference the GPU version is checked against. |
+| `js/lbm3d-gpu.js` | `GpuLBM3D`: the 3D solver the app runs, WebGL2, sharing the 3D view's GL context. |
+| `js/flow3d.js` | `Flow3D`: draws the 3D flow from the solver's textures: one slice (side / top / cross) coloured by speed, pressure or swirl, and GPU smoke particles drawn as streaks. |
 | `js/app.js` | UI, rendering (field, particles, streamlines, vector car), main loop, results, A/B compare, run log. A "rig" = one tunnel (solver + geometry + canvases); rig B exists only in Compare A/B mode. |
 | `tests/sim.test.js` | Headless physics + stability checks (Node, CPU solver). |
 | `tests/mesh.test.js` | Model import checks: all four file formats, axis/unit detection, slice and outline profiles, the sample car in the tunnel. |
 | `tests/gpu-check.html` | Open in a browser: checks the Web Worker solver matches the CPU exactly and the GPU solver agrees (fields within 2e-3, forces within 2%). |
+| `tests/sim3d.test.js` | 3D checks (Node, CPU reference): every template voxelises, touching parts feel no force in still air, symmetry, crosswind side-force sign and mirror image, stability. |
+| `tests/gpu3d-check.html` | Open in a browser: the 3D GPU solver against `lbm3d.js` (fields and forces). |
+| `tests/flow3d-demo.html` | A bare 3D tunnel for visual checks and screenshots: `?car=f1&cells=48&mode=0..2&axis=0..2&t=0.5&smoke=0&yaw=10&steps=600`. |
 
 ## GPU solver notes
 
@@ -80,6 +90,25 @@ The app picks, in order: the GPU (unless WebGL is software-rendered), else the W
 8. **Dirty air**: the car ahead is a copy of the setup's own primitives shifted forward, all labelled `PART.LEADER` (7). It is drawn and simulated but left out of every total and of the reference bounding box. `Geometry.scene()` makes the grid longer instead of shrinking the car, so cells per metre stay the same as a solo run and A/B comparisons stay fair.
 9. **Imported models** (`kind: 'loops'` and `'tris'`): a centre slice is the default because a 2D run means "a slice of the car"; the full outline also includes wheels and mirrors and usually seals the underbody. Loops are filled even-odd by scanline (point-in-polygon per cell is too slow for thousands of points); the outline marks every cell centre inside any projected triangle. The model's lowest point sits on the road (minus the usual two-cell gap) unless "Raise model" is used. Imported meshes live in memory only: they are not saved to localStorage and must be imported again after a reload.
 10. **3D view keeps the 2D canvases alive**: they still render every frame (at the grid's own aspect ratio, even when the tunnel box is 16:9) because the 3D slice texture is made from the field image, the smoke canvas and the streamlines. Solid cells are transparent in the field image so the 3D car shows through the plane.
+
+## 3D wind tunnel (v0.6)
+
+- **Coordinates are different from 2D**: metres and cells both have **y up**, x = flow direction, z across (+z = the car's left). Cell (i, j, k) has index `i + nx*(j + ny*k)`; centre at `x0 + (i+0.5)s, (j-0.5)s, (k+0.5-nz/2)s` (`Voxel.gridFor`). Layer `j = 0` is the road (code 1); the road surface is y = 0.
+- Built-in templates become 3D by extrusion (`Voxel.extrude`); imported meshes use their own triangles (`Mesh.transform3D`). Both go through `voxelize()` then `finish()`.
+- Tunnel size (`gridFor`): 0.6 car lengths ahead, 1.4 behind, ≥ 3× the car's height, ≥ 3.2× its half-width each side. Cells per car length: 40 / 56 / 72 (Fast / Balanced / Detailed, `CELLS3` in app.js). Balanced ≈ 0.4 M cells for an F1, ~90 MB of GPU memory.
+- GPU layout: the 3D grid is a 2D "atlas" texture, texel `(x, y + ny*z)`. Seven RGBA32F render targets per ping-pong set: f0–f15 in four, f16–f18 in the fifth, `(rho, ux, uy, uz)` in the sixth, force in the seventh. Needs `MAX_DRAW_BUFFERS ≥ 7` and `ny*nz ≤ MAX_TEXTURE_SIZE`; `GpuLBM3D.unsupportedReason(gl)` says why not. The flow is drawn straight from the macro texture (`macroTexture()`), never read back; only forces come back (PBO + fence, every ≥ 30 steps).
+- Boundaries are the 2D ones in 3D: inlet / top / sides = free-stream equilibrium, outlet = equilibrium at the local velocity with rho 1, sponge over the last 8% of the length. Road: **moving road = equilibrium wall** (air leaving the road gets `feq(1, (uw, 0, 0))`), still road = half-way bounce-back. `setInlet(speed, yaw, pitch)`: +yaw = wind from the car's right (pushes it to +z, its left); +pitch = air rising, like the 2D flow angle.
+- Coefficients use the frontal area (`measure()`, cells projected on the y-z plane), as published car figures do: `Cd = Fx/(½u0²A)`, downforce coefficient `= −Fy/(½u0²A)` (y is up), side `Cs = Fz/(½u0²A)`. Real forces: `C × ½ρv² × A·s²`.
+- Lattice speed is capped at 0.1 in 3D; viscosity is `LBM3D.DEFAULT_NU = 0.003`.
+
+### 3D rules — keep these
+
+11. **Forces use gauge pressure** (`f − W[i]` in the momentum exchange, both solvers). Without it, parts that touch (pylons on the body, wheels against the body) pick up the full ambient pressure ρ/3 on their hidden contact faces, about 70× the dynamic pressure, and one part shows huge "thrust". The car's total is the same either way. `tests/sim3d.test.js` checks this.
+12. **ν = 0.003, not 0.01.** At 0.01 the car-length Reynolds number was ~400, boundary layers were a quarter of the car long and Cd read far too high (F1 3.3, road car 2.5 at 40 cells). With 0.003 and the equilibrium road (rule 12b), Fast gives F1 Cd ≈ 1.9 (slight lift), road car ≈ 2.0: still high, as expected for this grid and Reynolds number.
+12b. **Moving road = equilibrium wall, not moving-wall bounce-back.** With bounce-back plus the moving-wall term, at ν below ~0.01 a one-cell odd-even ripple in ux (0.12 / 0.07 alternating) grew along the two layers above the road from the inlet and polluted every result. The equilibrium road removes it completely (checked at yaw 0° and 10°). Check with a velocity profile along x at j = 1–2 if you touch the road boundary.
+13. **Thin parts are under-resolved**: at 40–72 cells per car a cell is 8–14 cm, so wings are a couple of cells thick and the floor sits one cell above the road (`finish()` clears layer 1, like the 2D gap rule). The F1 shows lift in 3D for this reason. The UI says so (`#note3d`, `#explain3d`); don't hide it. Raising the car two cells removes the lift only by floating the wheels, so it isn't a fix. Real fixes: finer grids near the road (grid refinement), or WebGPU compute for more cells.
+14. **3D wind replaces rig A's solver** (`r.is3D`); Compare A/B is switched off and disabled in that mode, drawing and the probe are hidden. `rebuild3D()` re-voxelises (~0.1 s) and is throttled to 4× a second while sliders move; if the tunnel size changes it restarts the solver (`newSim3D`).
+15. Setup codes get a trailing `-w-<yaw>` in 3D wind mode (never together with `-b-`).
 
 ## Coding conventions
 
@@ -118,12 +147,14 @@ smoke + streamlines, probe, draw/erase obstacles, per-part forces, history chart
 - Never ship copyrighted / branded car models in the repo; users upload their own.
 
 **Phase 5 — Crosswind & AI**
-- Top-view mode so wind can come from any yaw angle.
+- ✅ Crosswind (v0.6): the 3D wind mode takes a yaw angle (±20°) and reports the side force. A 2D top-view mode is no longer needed.
 - AI drag prediction: a small surrogate model trained offline on DrivAerNet++ data, run in the browser (ONNX Runtime Web or TensorFlow.js) for instant estimates while sliders move.
 
 **Phase 6 — 3D**
 - ✅ 3D view (v0.5): orbit around the car with the 2D flow shown on the simulated slice plane. The physics is still 2D; the HUD says so in 3D mode.
-- ⏳ 3D LBM on WebGPU (D3Q19, coarse grid), slices through the 3D field, so air can go around the sides.
+- ✅ 3D wind (v0.6): D3Q19 lattice Boltzmann on WebGL2 (`lbm3d-gpu.js`, checked against the CPU reference `lbm3d.js`), voxelised cars, slices and GPU smoke, crosswind, frontal-area coefficients.
+- ⏳ Finer 3D grids: a WebGPU compute version (fewer memory copies than 7 render targets), or grid refinement near the car and road, so wings and the floor resolve and F1 downforce appears in 3D.
+- ⏳ 3D probe (click the slice to read speed/pressure), streamlines in 3D, and a run-log comparison of 2D vs 3D Cd.
 
 Ideas parked for later: track presets beyond Monaco/Monza, link to a "Kuching Grand Prix" racing game where the car's drag/downforce change lap time.
 
@@ -142,3 +173,4 @@ This repo is worked on by both **Codex** and **Claude**. Rules so they don't tri
 - 2026-11-28 — v0.5: 3D view (WebGL2, own renderer), solid cells now transparent in the field image. (Claude)
 - 2026-11-28 — v0.4: phase 4 import (STL/OBJ/GLB, slice/outline, orientation, sample car, published Cd). (Claude)
 - 2026-11-28 — v0.3: 2.2 (worker + async GPU read-back) and phase 3 except the run-log chart: setup codes, JSON, report, dirty air. (Claude)
+- 2026-11-29 — v0.6: 3D wind tunnel (D3Q19 on WebGL2 + CPU reference, voxeliser, slices, GPU smoke, crosswind/side force, frontal-area coefficients), gauge-pressure force fix, ν 0.003, 3D tests. Deployed to GitHub Pages. (Claude)
