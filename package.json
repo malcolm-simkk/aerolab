@@ -1,0 +1,15 @@
+{
+  "name": "aerolab",
+  "version": "0.5.0",
+  "description": "A browser wind tunnel for cars: 2D lattice Boltzmann airflow, drag and downforce, with 3D model import.",
+  "private": true,
+  "scripts": {
+    "test": "node tests/mesh.test.js && node tests/sim.test.js",
+    "test:quick": "node tests/mesh.test.js",
+    "start": "python3 -m http.server 8000",
+    "test:mesh": "node tests/mesh.test.js"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

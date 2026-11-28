@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AeroLab wind tunnel</title>
+<meta name="description" content="A 2D wind tunnel for cars that runs in the browser: lattice Boltzmann airflow, drag and downforce.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&family=Barlow+Condensed:wght@500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <svg viewBox="0 0 40 28" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M2 7h18c6 0 9 3 16 3"/><path d="M2 14h12c6 0 9-4 15-4"/><path d="M2 21h20c5 0 8-3 14-3" stroke="#e0352a"/></g></svg>
+    <div><b>AeroLab</b><span>2D wind tunnel · v0.5</span></div>
+  </div>
+  <div class="chips" id="chips" aria-live="off"></div>
+</header>
+
+<main class="app">
+  <section class="stage" aria-label="Wind tunnel">
+    <div class="tunnels" id="tunnels"></div>
+    <div class="stagebar">
+      <div class="legend" id="legend"></div>
+      <div class="tools">
+        <div class="seg" style="--n:2" role="group" aria-label="View" id="modeSeg">
+          <button data-mode="2d" aria-pressed="true">2D</button>
+          <button data-mode="3d" aria-pressed="false">3D</button>
+        </div>
+        <button class="btn small" id="btnResetView" hidden>Reset view</button>
+        <button class="btn small" id="btnPlay" aria-label="Pause"><svg viewBox="0 0 16 16"><path id="playIcon" d="M4 3h3v10H4zM9 3h3v10H9z" fill="currentColor"/></svg><span>Pause</span></button>
+        <button class="btn small" id="btnReset">Restart flow</button>
+        <div class="seg" style="--n:3" role="group" aria-label="Mouse tool" id="toolSeg">
+          <button data-tool="probe" aria-pressed="true">Probe</button>
+          <button data-tool="draw" aria-pressed="false">Draw</button>
+          <button data-tool="erase" aria-pressed="false">Erase</button>
+        </div>
+        <button class="btn small" id="btnClearDraw">Clear drawing</button>
+        <button class="btn small" id="btnCompare" aria-pressed="false">Compare A/B</button>
+      </div>
+    </div>
+  </section>
+
+  <aside class="rail panel" aria-label="Settings">
+    <div class="group">
+      <h2>Model</h2>
+      <div class="models" id="models"></div>
+      <div class="import">
+        <label class="btn small" for="meshIn">Import 3D model</label><input type="file" id="meshIn" accept=".stl,.obj,.glb" hidden>
+        <button class="btn small" id="btnSample">Try a sample</button>
+      </div>
+      <div class="hint">.stl, .obj or .glb (uncompressed), such as the DrivAerNet++ research cars. The file stays on your device.</div>
+    </div>
+    <div class="group">
+      <h2>Setup</h2>
+      <div class="seg edit" style="--n:2" role="group" aria-label="Which setup to edit" id="editSeg" hidden>
+        <button data-edit="A">Edit setup A</button>
+        <button data-edit="B">Edit setup B</button>
+      </div>
+      <div id="setup"></div>
+      <div class="presets" id="presets"></div>
+    </div>
+    <div class="group">
+      <h2>Wind</h2>
+      <div class="ctl">
+        <div class="row"><label for="speed">Speed</label><output id="speedOut"></output></div>
+        <input type="range" id="speed" min="60" max="340" step="10">
+      </div>
+      <div class="ctl">
+        <div class="row"><label for="angle">Flow angle</label><output id="angleOut"></output></div>
+        <input type="range" id="angle" min="-10" max="10" step="1">
+        <div class="hint">Air arriving from below (+) or above (−), like a crest or a gust. Crosswind needs the top view (phase 3).</div>
+      </div>
+      <label class="tog">Moving road <input type="checkbox" id="moving"></label>
+    </div>
+    <div class="group">
+      <h2>Share setup</h2>
+      <button class="btn small" id="btnShare">Copy setup code</button>
+      <div class="hint" style="margin-top:6px">A short code for this model, setup and wind (A and B when comparing). It is also added to the page link.</div>
+      <div class="load"><input id="codeIn" type="text" placeholder="Paste a setup code" aria-label="Setup code to load" autocomplete="off" spellcheck="false"><button class="btn small" id="btnLoad">Load</button></div>
+    </div>
+    <div class="group">
+      <h2>Display</h2>
+      <div class="seg" style="--n:3" role="group" aria-label="Colour the air by" id="viewSeg">
+        <button data-view="speed">Speed</button>
+        <button data-view="pressure">Pressure</button>
+        <button data-view="vorticity">Swirl</button>
+      </div>
+      <label class="tog">Smoke particles <input type="checkbox" id="particles"></label>
+      <label class="tog">Streamlines <input type="checkbox" id="streamlines"></label>
+      <label class="tog">Use graphics card (GPU) <input type="checkbox" id="gpu"></label>
+      <div class="hint" id="gpuHint"></div>
+      <div class="ctl">
+        <div class="row"><span>Grid resolution</span></div>
+        <div class="seg" style="--n:3" role="group" aria-label="Grid resolution" id="qualSeg">
+          <button data-q="low">Fast</button>
+          <button data-q="medium">Balanced</button>
+          <button data-q="high">Detailed</button>
+        </div>
+      </div>
+    </div>
+  </aside>
+
+  <section class="results" aria-label="Results">
+    <div class="figs" id="figs"></div>
+    <div class="duo">
+      <div class="panel">
+        <h3 id="partsTitle">Where the forces come from</h3>
+        <p class="note" style="margin:0 0 12px">Red bar: drag. Blue bar: downforce (striped = lift, pulling the car up).</p>
+        <div class="parts" id="parts"></div>
+      </div>
+      <div class="panel">
+        <h3>Coefficient history</h3>
+        <div class="key"><span><i style="background:var(--drag)"></i>Drag coefficient</span><span><i style="background:var(--down)"></i>Downforce coefficient</span><span id="chartKeyB" hidden><i class="dash"></i>dashed = setup B</span></div>
+        <div class="chart"><canvas id="chart"></canvas></div>
+      </div>
+    </div>
+    <div class="panel">
+      <div class="runs-head">
+        <div><h3>Run log</h3><div class="note">Save a run, change the setup, save again, and compare. In Compare A/B mode both setups are saved. Copy report gives a summary you can paste into a README or a post.</div></div>
+        <div class="tools">
+          <button class="btn primary" id="btnSave">Save this run</button>
+          <button class="btn" id="btnReport">Copy report</button>
+          <button class="btn" id="btnCsv">Copy as CSV</button>
+          <button class="btn" id="btnJson">Copy as JSON</button>
+          <label class="btn" for="jsonIn">Import JSON</label><input type="file" id="jsonIn" accept=".json,application/json" hidden>
+          <button class="btn" id="btnClearRuns">Clear log</button>
+        </div>
+      </div>
+      <div class="scroll" id="runs"></div>
+    </div>
+    <div class="note">
+      <p><b>How to read the numbers.</b> This is a 2D slice of the car: every shape is treated as if it were infinitely wide, so coefficients come out higher than published 3D values (a 2D cylinder has a Cd near 1.2–1.5; a real car is about 0.3). Trends are what to trust: more wing means more downforce and more drag, DRS cuts both, a lower car changes the underbody flow. Forces in newtons assume the car's real width and are rough estimates.</p>
+      <p>Wheels and wing pylons are drawn but air passes them, because in a side slice they would wall off the underbody. The simulation runs at a much lower Reynolds number than a real car (shown in the header), like a small-scale model in a water tunnel.</p>
+    </div>
+  </section>
+</main>
+
+<script src="js/colormaps.js"></script>
+<script src="js/lbm.js"></script>
+<script src="js/lbm-gpu.js"></script>
+<script src="js/lbm-worker.js"></script>
+<script src="js/geometry.js"></script>
+<script src="js/mesh.js"></script>
+<script src="js/view3d.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>

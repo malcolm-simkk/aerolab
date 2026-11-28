@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8"><title>AeroLab solver check</title>
+<style>body{font:15px/1.5 system-ui,sans-serif;margin:24px;max-width:70ch}pre{background:#f3f4f6;padding:12px;border-radius:8px;white-space:pre-wrap}</style></head>
+<body>
+<h1>Solver check: worker and GPU vs CPU</h1>
+<p>Runs the same models on the reference CPU solver, the Web Worker version and the GPU (WebGL2) version, and compares flow fields and forces. Open this page in a browser. Takes about a minute.</p>
+<pre id="out">Running…</pre>
+<script src="../js/lbm.js"></script>
+<script src="../js/lbm-gpu.js"></script>
+<script src="../js/lbm-worker.js"></script>
+<script src="../js/geometry.js"></script>
+<script>
+{
+  const out = document.getElementById('out');
+  const log = (s) => { out.textContent = (out.textContent === 'Running…' ? '' : out.textContent) + s + '\n'; };
+  const NX = 240, NY = 90;
+  function setup(Solver, id, params) {
+    const tpl = Geometry.TEMPLATES[id];
+    const pl = Geometry.placement(tpl, NX, NY);
+    const { cells, bbox } = Geometry.rasterize(tpl.build(Object.assign({}, tpl.defaults, params)), pl);
+    const s = new Solver(NX, NY);
+    s.setCells(cells); s.setInlet(0.1, 0); s.reset();
+    return { s, bbox };
+  }
+  function totals(F) { let fx = 0, fy = 0; for (let k = 2; k < 8; k++) { fx += F.fx[k]; fy += F.fy[k]; } return [fx, fy]; }
+  const results = [];
+  function compare(id, params, steps) {
+    const a = setup(LBM, id, params), b = setup(GpuLBM, id, params);
+    // short run: fields must match closely
+    a.s.step(steps); a.s.readForces(); a.s.step(1); const Fa = a.s.readForces();
+    b.s.step(steps); b.s.syncNow(); b.s.readForces(); b.s.step(1); b.s.syncNow(); const Fb = b.s.readForces();
+    let du = 0, dr = 0;
+    for (let i = 0; i < a.s.N; i++) {
+      if (a.s.cell[i]) continue;
+      du = Math.max(du, Math.abs(a.s.ux[i] - b.s.ux[i]), Math.abs(a.s.uy[i] - b.s.uy[i]));
+      dr = Math.max(dr, Math.abs(a.s.rho[i] - b.s.rho[i]));
+    }
+    const [ax, ay] = totals(Fa), [bx, by] = totals(Fb);
+    const rel = Math.max(Math.abs(ax - bx) / Math.abs(ax), Math.abs(ay - by) / Math.max(Math.abs(ay), Math.abs(ax) * 0.05));
+    const ok = du < 2e-3 && dr < 2e-3 && rel < 0.02 && !b.s.unstable;
+    log(`${ok ? 'PASS' : 'FAIL'} ${id} ${JSON.stringify(params)} after ${steps} steps: max |Δu| ${du.toExponential(2)}, max |Δρ| ${dr.toExponential(2)}, force diff ${(rel * 100).toFixed(2)}%`);
+    results.push(ok);
+    b.s.destroy();
+  }
+  function speed() {
+    const b = setup(GpuLBM, 'f1', {});
+    b.s.step(50); b.s.syncNow();
+    const t = performance.now(); b.s.step(500); b.s.syncNow();
+    const gps = 500 / ((performance.now() - t) / 1000);
+    const a = setup(LBM, 'f1', {});
+    const t2 = performance.now(); a.s.step(60);
+    const cps = 60 / ((performance.now() - t2) / 1000);
+    log(`speed at ${NX}×${NY}: GPU ${Math.round(gps)} steps/s, CPU ${Math.round(cps)} steps/s (${(gps / cps).toFixed(1)}×)`);
+    b.s.destroy();
+  }
+  async function compareWorker(id, params, steps) {
+    const a = setup(LBM, id, params);
+    a.s.step(steps); const Fa = a.s.readForces();
+    const tpl = Geometry.TEMPLATES[id];
+    const { cells } = Geometry.rasterize(tpl.build(Object.assign({}, tpl.defaults, params)), Geometry.placement(tpl, NX, NY));
+    const w = new WorkerLBM(NX, NY);
+    w.setCells(cells); w.setInlet(0.1, 0); w.reset();
+    await w.stepExact(steps);
+    const Fw = w.readForces();
+    let du = 0;
+    for (let i = 0; i < a.s.N; i++) du = Math.max(du, Math.abs(a.s.ux[i] - w.ux[i]), Math.abs(a.s.uy[i] - w.uy[i]), Math.abs(a.s.rho[i] - w.rho[i]));
+    const [ax] = totals(Fa), [wx] = totals(Fw);
+    const ok = du < 1e-6 && Math.abs(ax - wx) <= 1e-9 * Math.abs(ax) + 1e-12 && w.steps === steps;
+    log(`${ok ? 'PASS' : 'FAIL'} worker ${id} after ${steps} steps: max field diff ${du.toExponential(2)}, drag ${ax.toExponential(4)} vs ${wx.toExponential(4)}`);
+    results.push(ok);
+    w.destroy();
+  }
+  setTimeout(async () => {
+    try {
+      if (WorkerLBM.isSupported()) { await compareWorker('f1', {}, 200); await compareWorker('supercar', { rearWing: 20 }, 100); }
+      else log('No Web Worker support: the app runs the CPU solver on the main thread.');
+      if (!GpuLBM.isSupported()) { log('This browser has no WebGL2 float support: the app will use the CPU solver.'); window.result = { pass: results.every(Boolean), gpuSkipped: true }; return; }
+      compare('cylinder', {}, 300);
+      compare('f1', {}, 300);
+      compare('supercar', { rearWing: 20 }, 300);
+      compare('road', {}, 300);
+      speed();
+      const pass = results.every(Boolean);
+      log(pass ? '\nall checks passed' : '\nSOME CHECKS FAILED');
+      window.result = { pass };
+    } catch (e) { log('ERROR ' + e.message); window.result = { pass: false, error: e.message }; }
+  }, 50);
+}
+</script>
+</body>
+</html>
