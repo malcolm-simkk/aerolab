@@ -8,13 +8,13 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&family=Barlow+Condensed:wght@500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="css/style.css?v=0.6.3">
+<link rel="stylesheet" href="css/style.css?v=0.7.0">
 </head>
 <body>
 <header class="top">
   <div class="brand">
     <svg viewBox="0 0 40 28" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M2 7h18c6 0 9 3 16 3"/><path d="M2 14h12c6 0 9-4 15-4"/><path d="M2 21h20c5 0 8-3 14-3" stroke="#e0352a"/></g></svg>
-    <div><b>AeroLab</b><span>2D + 3D wind tunnel · v0.6.3</span></div>
+    <div><b>AeroLab</b><span>2D + 3D wind tunnel · v0.7</span></div>
   </div>
   <div class="chips" id="chips" aria-live="off"></div>
 </header>
@@ -52,7 +52,7 @@
         <label class="btn small" for="meshIn">Import 3D model</label><input type="file" id="meshIn" accept=".stl,.obj,.glb" hidden>
         <button class="btn small" id="btnSample">Try a sample</button>
       </div>
-      <div class="hint">.stl, .obj or .glb (uncompressed), such as the DrivAerNet++ research cars. The file stays on your device.</div>
+      <div class="hint">.stl, .obj or .glb (uncompressed), such as the DrivAerNet++ research cars, or build one from pictures of the car. Files and pictures stay on your device.</div>
     </div>
     <div class="group">
       <h2>Setup</h2>
@@ -163,17 +163,19 @@
   </section>
 </main>
 
-<script src="js/colormaps.js?v=0.6.3"></script>
-<script src="js/lbm.js?v=0.6.3"></script>
-<script src="js/lbm-gpu.js?v=0.6.3"></script>
-<script src="js/lbm-worker.js?v=0.6.3"></script>
-<script src="js/geometry.js?v=0.6.3"></script>
-<script src="js/mesh.js?v=0.6.3"></script>
-<script src="js/voxel.js?v=0.6.3"></script>
-<script src="js/lbm3d.js?v=0.6.3"></script>
-<script src="js/lbm3d-gpu.js?v=0.6.3"></script>
-<script src="js/view3d.js?v=0.6.3"></script>
-<script src="js/flow3d.js?v=0.6.3"></script>
-<script src="js/app.js?v=0.6.3"></script>
+<script src="js/colormaps.js?v=0.7.0"></script>
+<script src="js/lbm.js?v=0.7.0"></script>
+<script src="js/lbm-gpu.js?v=0.7.0"></script>
+<script src="js/lbm-worker.js?v=0.7.0"></script>
+<script src="js/geometry.js?v=0.7.0"></script>
+<script src="js/mesh.js?v=0.7.0"></script>
+<script src="js/voxel.js?v=0.7.0"></script>
+<script src="js/lbm3d.js?v=0.7.0"></script>
+<script src="js/lbm3d-gpu.js?v=0.7.0"></script>
+<script src="js/view3d.js?v=0.7.0"></script>
+<script src="js/photo3d.js?v=0.7.0"></script>
+<script src="js/photo-ui.js?v=0.7.0"></script>
+<script src="js/flow3d.js?v=0.7.0"></script>
+<script src="js/app.js?v=0.7.0"></script>
 </body>
 </html>

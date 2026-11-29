@@ -47,10 +47,13 @@ npm run test:3d                 # 3D voxeliser + CPU 3D solver checks (~2 minute
 | `js/lbm3d.js` | `LBM3D`: the CPU **reference** 3D solver (D3Q19, same physics as `lbm.js`). Far too slow for the app; it exists for the Node tests and as the reference the GPU version is checked against. |
 | `js/lbm3d-gpu.js` | `GpuLBM3D`: the 3D solver the app runs, WebGL2, sharing the 3D view's GL context. |
 | `js/flow3d.js` | `Flow3D`: draws the 3D flow from the solver's textures: a ray-marched 3D cloud (the default: air faster/slower than the wind glows, or pressure, or streamwise swirl), or one slice (side / top / cross); and GPU smoke in continuous streams from a 10 × 5 nozzle rake, coloured by speed. |
+| `js/photo3d.js` | Build a 3D car from pictures (shape from silhouettes): `plainCutout()` (flood-fills the background colour from the edges), `aiCutout()` (MediaPipe DeepLab-v3 from a CDN, browser only), `sizes()`, `carve()`, `surface()` (blur + naive surface nets), `build()`. UMD; the core runs in Node. |
+| `js/photo-ui.js` | The "Build from pictures" window (`PhotoUI.init({useMesh, toast})`): six slots, cutout method, tolerance, car length, previews; hands the mesh to `useMesh()` like an imported STL. `window.AeroPhotos` is a test hook. |
 | `js/app.js` | UI, rendering (field, particles, streamlines, vector car), main loop, results, A/B compare, run log. A "rig" = one tunnel (solver + geometry + canvases); rig B exists only in Compare A/B mode. |
 | `tests/sim.test.js` | Headless physics + stability checks (Node, CPU solver). |
 | `tests/mesh.test.js` | Model import checks: all four file formats, axis/unit detection, slice and outline profiles, the sample car in the tunnel. |
 | `tests/gpu-check.html` | Open in a browser: checks the Web Worker solver matches the CPU exactly and the GPU solver agrees (fields within 2e-3, forces within 2%). |
+| `tests/photo3d.test.js` | Photo-to-3D (Node): a known car drawn from six sides is rebuilt at the right size and shape, left/right are not mirrored, three views and flipped pictures work, the mesh imports and voxelises, plain cutout ignores grid lines and noise. |
 | `tests/sim3d.test.js` | 3D checks (Node, CPU reference): every template voxelises, touching parts feel no force in still air, symmetry, crosswind side-force sign and mirror image, stability. |
 | `tests/gpu3d-check.html` | Open in a browser: the 3D GPU solver against `lbm3d.js` (fields and forces). |
 | `tests/flow3d-demo.html` | A bare 3D tunnel for visual checks and screenshots: `?car=f1&cells=48&mode=0..2&axis=0..2&t=0.5&smoke=0&yaw=10&steps=600`. |
@@ -110,6 +113,14 @@ The app picks, in order: the GPU (unless WebGL is software-rendered), else the W
 14. **3D wind replaces rig A's solver** (`r.is3D`); Compare A/B is switched off and disabled in that mode, drawing and the probe are hidden. `rebuild3D()` re-voxelises (~0.1 s) and is throttled to 4× a second while sliders move; if the tunnel size changes it restarts the solver (`newSim3D`).
 16. **3D cloud** (`VOL_FS` in flow3d.js): drawn as the far faces of a box around the car with no depth test; the march stops at the first solid or road cell (that is what hides air behind the car). Samples never go below the first air layer (the road is stored at rest and would show as slow air). Swirl in the cloud is streamwise vorticity only, on purpose. The step grows (up to 3×) when frames take over 45 ms. The macro texture uses LINEAR filtering when `OES_texture_float_linear` exists; the solver itself only uses `texelFetch`, so this changes nothing in the physics.
 15. Setup codes get a trailing `-w-<yaw>` in 3D wind mode (never together with `-b-`).
+
+## Build from pictures (v0.7)
+
+- Picture conventions (u →, v ↓): left = seen from the car's left, nose on the left; right = from its right, nose on the right; front / rear = from ahead / behind; top / bottom = nose on the left. `PROJECT` in photo3d.js holds the mapping; `flip` mirrors a picture. Output mesh: x = length from the nose, y up, z across (+z = the car's left), metres.
+- Sizes come from the cropped silhouettes' proportions and the length the user types: side → height, top → width, else front/rear proportions. Needs a side or top view, and at least two pictures.
+- Carving keeps a cell only if every picture sees car there; each mask is grown by 1.2% first so photos that don't line up perfectly don't shave thin parts. 140 cells along the length, then a 1-2-1 blur and surface nets at 0.5.
+- A silhouette method can't see concave or hidden shapes (a spoiler above the body looks the same as one on the other side; a dished bonnet stays filled). Say so if asked.
+- Auto cutout: plain flood fill first; if under 60% of the picture's edge matches the background colour, the AI is used. The AI module (MediaPipe tasks-vision 0.10.14 + the DeepLab-v3 model from Google's storage) is loaded by dynamic `import()` only on first use; if it fails (offline), the plain cutout is kept and the slot says so. The AI path can't run in the offline sandbox: test it in a real browser.
 
 ## Low power (v0.6.3)
 
@@ -189,3 +200,4 @@ This repo is worked on by both **Codex** and **Claude**. Rules so they don't tri
 - 2026-11-29 — v0.6.1: 3D cloud (volume rendering of speed / pressure / swirl) as the default 3D view of the air, smoke as continuous streams from a nozzle rake. (Claude)
 - 2026-11-29 — v0.6.2: version stamps on scripts/CSS so browsers never mix old and new files. (Claude)
 - 2026-11-29 — v0.6.3: Low power mode, Eco grid, 3D speed test that picks the grid, reduced-resolution 3D cloud. (Claude)
+- 2026-11-29 — v0.7: Build a 3D model from up to six pictures (plain or AI cutout, silhouette carving, surface nets) and test it in 2D or 3D wind. (Claude)

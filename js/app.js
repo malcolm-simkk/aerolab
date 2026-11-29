@@ -1297,6 +1297,7 @@
     try { useMesh(Mesh.parseFile(file.name, await file.arrayBuffer())); }
     catch (err) { toast(err && err.message ? err.message : 'Could not read that model.'); }
   });
+  if (window.PhotoUI) PhotoUI.init({ useMesh, toast });
   $('btnSample').addEventListener('click', () => {
     const outline = TEMPLATES.road.build({ ...TEMPLATES.road.defaults, wheels: false }).find((pr) => pr.kind === 'poly').pts;
     useMesh(Mesh.sampleCar(outline));
