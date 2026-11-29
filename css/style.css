@@ -193,3 +193,5 @@ td .x:hover { background: var(--panel-2); color: var(--ink); }
   table { font-size: 13px; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+
+.legend .lhint { grid-column: 1 / -1; font-size: 12px; max-width: 42ch; }

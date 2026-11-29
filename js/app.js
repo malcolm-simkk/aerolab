@@ -40,9 +40,10 @@
   const S = Object.assign({
     tpl: 'f1', speed: 250, angle: 0, moving: true, view: 'speed', particles: true, streamlines: false,
     quality: 'medium', gpu: gpuOK && !gpuSoftware, compare: false, editing: 'A', mode3d: false,
-    wind3d: false, yaw: 0, slice: 'side', slicePos: 50,
+    wind3d: false, yaw: 0, slice: 'cloud', slicePos: 50,
   }, store.get('settings', {}));
-  if (!['side', 'top', 'cross', 'off'].includes(S.slice)) S.slice = 'side';
+  if (!S.cloudIntro) { S.slice = 'cloud'; S.cloudIntro = true; }   // v0.6.1: the 3D cloud is the new default
+  if (!['cloud', 'side', 'top', 'cross', 'off'].includes(S.slice)) S.slice = 'cloud';
   if (!TEMPLATES[S.tpl]) S.tpl = 'f1';
   if (!GRIDS.cpu[S.quality]) S.quality = 'medium';
   if (S.editing !== 'B') S.editing = 'A';
@@ -132,7 +133,7 @@
     try { return GpuLBM3D.unsupportedReason(document.createElement('canvas').getContext('webgl2')); } catch { return 'WebGL2 is not available'; }
   })();
   const latticeSpeed3 = (kmh) => Math.min(0.1, latticeSpeed(kmh));
-  const FLOW_MODE = { speed: 0, pressure: 1, vorticity: 2 }, SLICE_AXIS = { cross: 0, top: 1, side: 2, off: -1 };
+  const FLOW_MODE = { speed: 0, pressure: 1, vorticity: 2 }, SLICE_AXIS = { cross: 0, top: 1, side: 2, off: -1, cloud: -2 };
   function applyFlowSettings(r) {
     if (!r.flow) return;
     r.flow.mode = FLOW_MODE[S.view] ?? 0;
@@ -740,11 +741,12 @@
   yawIn.addEventListener('input', () => { S.yaw = +yawIn.value; windChanged(); });
   $('sliceSeg').addEventListener('click', (e) => {
     const b = e.target.closest('button[data-slice]'); if (!b) return;
-    S.slice = b.dataset.slice; setPressed($('sliceSeg'), 'slice', S.slice); $('slicePos').disabled = S.slice === 'off';
-    saveSettings(); applyFlowSettings(rigs.A); sliceLabel();
+    S.slice = b.dataset.slice; setPressed($('sliceSeg'), 'slice', S.slice); $('slicePos').disabled = S.slice === 'off' || S.slice === 'cloud';
+    saveSettings(); renderLegend(); applyFlowSettings(rigs.A); sliceLabel();
   });
   function sliceLabel() {
     const r = rigs.A;
+    if (S.slice === 'cloud') { $('slicePosOut').textContent = 'in 3D'; return; }
     if (S.slice === 'off' || !r.flow) { $('slicePosOut').textContent = S.slice === 'off' ? '' : `${S.slicePos}%`; return; }
     const m = r.flow.sliceInfo(), g = r.g, b = r.box3;
     let txt;
@@ -838,9 +840,11 @@
     const L = {
       speed: ['Air speed', '0', `${Math.round(SPEED_RANGE * S.speed)} km/h`, Colormaps.css.speed],
       pressure: ['Pressure', 'suction', 'pushing', Colormaps.css.div],
-      vorticity: [S.wind3d ? 'Swirl around the slice\'s axis' : 'Swirl (vorticity)', 'one way', 'the other way', Colormaps.css.div],
+      vorticity: [S.wind3d ? (S.slice === 'cloud' ? 'Swirl around the flow direction' : 'Swirl around the slice\'s axis') : 'Swirl (vorticity)', 'one way', 'the other way', Colormaps.css.div],
     }[S.view];
-    $('legend').innerHTML = `<span class="ttl">${L[0]}</span><span>${L[1]}</span><span class="bar" style="background:${L[3]}"></span><span>${L[2]}</span>`;
+    const cloud = S.wind3d && S.slice === 'cloud';
+    const hint = !cloud ? '' : { speed: 'Glows where the air is slower or faster than the wind; air at wind speed is clear.', pressure: 'Glows where the pressure is above or below the oncoming air.', vorticity: 'Shows the air spinning around the direction of travel, such as the vortices trailing off the car.' }[S.view];
+    $('legend').innerHTML = `<span class="ttl">${L[0]}</span><span>${L[1]}</span><span class="bar" style="background:${L[3]}"></span><span>${L[2]}</span>` + (hint ? `<span class="lhint">${hint}</span>` : '');
   }
 
   const fmtN = (n) => minus(Math.abs(n) >= 1000 ? `${(n / 1000).toFixed(Math.abs(n) >= 10000 ? 1 : 2)} kN` : `${Math.round(n)} N`);
@@ -1234,7 +1238,7 @@
   $('particles').checked = S.particles;
   $('streamlines').checked = S.streamlines;
   setPressed($('sliceSeg'), 'slice', S.slice);
-  $('slicePos').value = S.slicePos; $('slicePos').disabled = S.slice === 'off';
+  $('slicePos').value = S.slicePos; $('slicePos').disabled = S.slice === 'off' || S.slice === 'cloud';
   renderLegend();
   newSim(rigs.A);
   setCompare(S.compare);

@@ -244,6 +244,13 @@ void main() {
         return { t, fb };
       });
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      // smooth sampling of (rho, u) for the 3D cloud; the solver itself only uses texelFetch
+      this.macroLinear = !!gl.getExtension('OES_texture_float_linear');
+      if (this.macroLinear) for (const set of this.sets) {
+        gl.bindTexture(gl.TEXTURE_2D, set.t[5]);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      }
       gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
       this.cellTex = this._tex(gl.R8UI, gl.RED_INTEGER, gl.UNSIGNED_BYTE, this.cell);
       this.cur = 0;

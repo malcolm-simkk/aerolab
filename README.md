@@ -11,7 +11,7 @@ No install and no server: it runs in plain JavaScript in any modern browser, on 
 
 ## Features (v0.6)
 
-- **Full 3D wind tunnel (new in v0.6)**: the whole car in a box of air, simulated in 3D on your graphics card (D3Q19 lattice Boltzmann, up to about a million cells). Air goes over, under and around the sides; crosswind up to ±20° with the side force it creates; a slice through the air (side, top or cross-section) coloured by speed, pressure or swirl; and smoke released ahead of the car and carried by the simulated flow. Coefficients use the car's frontal area, like published figures.
+- **Full 3D wind tunnel (new in v0.6)**: the whole car in a box of air, simulated in 3D on your graphics card (D3Q19 lattice Boltzmann, up to about a million cells). Air goes over, under and around the sides; crosswind up to ±20° with the side force it creates; a 3D cloud showing where the air is slower or faster than the wind (or pressure, or the swirling vortices behind the car); a slice through the air (side, top or cross-section); and smoke streams from a rake of nozzles ahead of the car, carried by the simulated flow and coloured by speed. Coefficients use the car's frontal area, like published figures.
 
 - **Real fluid simulation**: a lattice Boltzmann solver (D2Q9, regularised collision, Smagorinsky turbulence model) written from scratch, in three forms: a WebGL2 shader for the GPU, plain JavaScript in a background Web Worker, and the same code on the main thread as a fallback. A test page checks they agree.
 - **Six models**: F1 car, supercar, road car, plus classic reference shapes (Ahmed body, cylinder, NACA 4412 airfoil).

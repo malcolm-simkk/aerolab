@@ -230,7 +230,7 @@ void main() {
       draw(this.mesh, this.buf.mesh, (u) => { gl.uniformMatrix4fv(u.uVP, false, vp); gl.uniform3fv(u.uEye, eye); });
       gl.enable(gl.BLEND);
       gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
-      if (this.flow) this.flow.draw(vp);
+      if (this.flow) this.flow.draw(vp, eye);
       else if (this.buf.plane) {
         gl.depthMask(false);
         gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.tex);
