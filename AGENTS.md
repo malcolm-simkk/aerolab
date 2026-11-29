@@ -111,6 +111,10 @@ The app picks, in order: the GPU (unless WebGL is software-rendered), else the W
 16. **3D cloud** (`VOL_FS` in flow3d.js): drawn as the far faces of a box around the car with no depth test; the march stops at the first solid or road cell (that is what hides air behind the car). Samples never go below the first air layer (the road is stored at rest and would show as slow air). Swirl in the cloud is streamwise vorticity only, on purpose. The step grows (up to 3×) when frames take over 45 ms. The macro texture uses LINEAR filtering when `OES_texture_float_linear` exists; the solver itself only uses `texelFetch`, so this changes nothing in the physics.
 15. Setup codes get a trailing `-w-<yaw>` in 3D wind mode (never together with `-b-`).
 
+## Releasing
+
+- **Bump the `?v=` on every `<script>` and stylesheet link in `index.html`** (and the version in the header) whenever any JS or CSS changes. GitHub Pages lets browsers cache files for ~10 minutes; without the new `?v=` a visitor can get the new `index.html` with old scripts, and the app breaks in confusing ways (this happened with v0.6.1).
+
 ## Coding conventions
 
 - Vanilla ES2020+, no framework, no bundler, no npm dependencies (yet). A library is OK only if it does real work (e.g. Three.js in phase 6) and is pinned to an exact version from cdnjs/jsdelivr.
@@ -176,3 +180,4 @@ This repo is worked on by both **Codex** and **Claude**. Rules so they don't tri
 - 2026-11-28 — v0.3: 2.2 (worker + async GPU read-back) and phase 3 except the run-log chart: setup codes, JSON, report, dirty air. (Claude)
 - 2026-11-29 — v0.6: 3D wind tunnel (D3Q19 on WebGL2 + CPU reference, voxeliser, slices, GPU smoke, crosswind/side force, frontal-area coefficients), gauge-pressure force fix, ν 0.003, 3D tests. Deployed to GitHub Pages. (Claude)
 - 2026-11-29 — v0.6.1: 3D cloud (volume rendering of speed / pressure / swirl) as the default 3D view of the air, smoke as continuous streams from a nozzle rake. (Claude)
+- 2026-11-29 — v0.6.2: version stamps on scripts/CSS so browsers never mix old and new files. (Claude)
