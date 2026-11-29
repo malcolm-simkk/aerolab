@@ -111,6 +111,13 @@ The app picks, in order: the GPU (unless WebGL is software-rendered), else the W
 16. **3D cloud** (`VOL_FS` in flow3d.js): drawn as the far faces of a box around the car with no depth test; the march stops at the first solid or road cell (that is what hides air behind the car). Samples never go below the first air layer (the road is stored at rest and would show as slow air). Swirl in the cloud is streamwise vorticity only, on purpose. The step grows (up to 3×) when frames take over 45 ms. The macro texture uses LINEAR filtering when `OES_texture_float_linear` exists; the solver itself only uses `texelFetch`, so this changes nothing in the physics.
 15. Setup codes get a trailing `-w-<yaw>` in 3D wind mode (never together with `-b-`).
 
+## Low power (v0.6.3)
+
+- **Eco grid**: 2D 200 (CPU) / 240 (GPU) cells long, 3D 32 cells per car length (`GRIDS`, `CELLS3`). Halving cells per car length is ~8× fewer 3D cells and half the steps to settle, so ~16× less work per result.
+- **Low power mode** (`S.lowPower`, the toggle in Display): stops stepping once a result is done (`r.done`, set in `updateStatus`: converged and past 1.6× the settling time, or 2.5× the settling time for an unsteady wake; `resetAverages()` clears it, so any change restarts), caps the frame loop at ~30 fps, lowers the step batch caps, draws at 1× pixel ratio, uses 12k smoke particles instead of 32k, and marches the 3D cloud at 1/3 resolution instead of 1/2. While everything is done, frames are redrawn only when the camera or the tunnel size changes, or twice a second.
+- It is on by default on touch devices and when the Battery API says the laptop is unplugged, unless the user has set it (`S.lowPowerSet`).
+- **3D speed test** (`speedTest3D`/`autoPick3D` in app.js): when 3D wind starts and the user has never picked a grid (`S.qualityManual`), 28 steps on a 64×24×32 grid measure cell updates per second; the finest grid that settles in about 35 s is chosen (work ≈ 35c · 2.7c³ cell updates for c cells per car length, at 45% of the measured rate to leave room for drawing). Very slow machines also get Low power mode.
+
 ## Releasing
 
 - **Bump the `?v=` on every `<script>` and stylesheet link in `index.html`** (and the version in the header) whenever any JS or CSS changes. GitHub Pages lets browsers cache files for ~10 minutes; without the new `?v=` a visitor can get the new `index.html` with old scripts, and the app breaks in confusing ways (this happened with v0.6.1).
@@ -181,3 +188,4 @@ This repo is worked on by both **Codex** and **Claude**. Rules so they don't tri
 - 2026-11-29 — v0.6: 3D wind tunnel (D3Q19 on WebGL2 + CPU reference, voxeliser, slices, GPU smoke, crosswind/side force, frontal-area coefficients), gauge-pressure force fix, ν 0.003, 3D tests. Deployed to GitHub Pages. (Claude)
 - 2026-11-29 — v0.6.1: 3D cloud (volume rendering of speed / pressure / swirl) as the default 3D view of the air, smoke as continuous streams from a nozzle rake. (Claude)
 - 2026-11-29 — v0.6.2: version stamps on scripts/CSS so browsers never mix old and new files. (Claude)
+- 2026-11-29 — v0.6.3: Low power mode, Eco grid, 3D speed test that picks the grid, reduced-resolution 3D cloud. (Claude)

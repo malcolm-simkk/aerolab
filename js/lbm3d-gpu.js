@@ -342,6 +342,15 @@ void main() {
       this._acc = 0; this._clearNext = true;
     }
 
+    /** Wait until the GPU has finished every queued step (speed test); reads one texel. */
+    finish() {
+      const gl = this.gl, px = new Float32Array(4);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, this.sets[this.cur].fb);
+      gl.readBuffer(gl.COLOR_ATTACHMENT5);
+      gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.FLOAT, px);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    }
+
     /** Blocking read of the (rho, ux, uy, uz) field (tests). */
     readMacro() {
       const gl = this.gl, out = new Float32Array(this.N * 4);

@@ -16,9 +16,10 @@
 
   const { PART, PART_NAMES, TEMPLATES } = Geometry;
   // Grid widths per resolution setting. The GPU can afford roughly twice the cells.
-  const GRIDS = { cpu: { low: 240, medium: 320, high: 400 }, gpu: { low: 320, medium: 480, high: 640 } };
+  const GRIDS = { cpu: { eco: 200, low: 240, medium: 320, high: 400 }, gpu: { eco: 240, low: 320, medium: 480, high: 640 } };
   // 3D wind tunnel: grid cells along the car's length
-  const CELLS3 = { low: 40, medium: 56, high: 72 };
+  const CELLS3 = { eco: 32, low: 40, medium: 56, high: 72 };
+  const QUALITY_NAME = { eco: 'Eco', low: 'Fast', medium: 'Balanced', high: 'Detailed' };
   const gpuOK = typeof GpuLBM !== 'undefined' && GpuLBM.isSupported();
   const gpuSoftware = gpuOK && GpuLBM.isSoftware();
   const RHO_AIR = 1.225; // kg/m³
@@ -154,7 +155,7 @@
     const g = Voxel.gridFor(sc.pos, sc.span, CELLS3[S.quality]);
     try { r.sim = new GpuLBM3D(r.v3.gl, g.nx, g.ny, g.nz); } catch (err) {
       console.warn('3D solver failed', err);
-      if (S.quality !== 'low') { toast('Not enough graphics memory for that grid; using Fast.'); S.quality = 'low'; setPressed($('qualSeg'), 'q', 'low'); saveSettings(); newSim3D(r); return; }
+      if (S.quality !== 'eco') { toast('Not enough graphics memory for that grid; using Eco.'); S.quality = 'eco'; setPressed($('qualSeg'), 'q', 'eco'); saveSettings(); newSim3D(r); return; }
       toast(`3D wind could not start: ${err.message}`);
       S.wind3d = false; saveSettings();
       r.is3D = false; r.sim = null;
@@ -168,7 +169,8 @@
     rebuild3D(r, sc, g);
     r.sim.reset();
     resetAverages(r);
-    r.flow = new Flow3D(r.v3, r.sim, g, r.box3);
+    r.flow = new Flow3D(r.v3, r.sim, g, r.box3, { particles: S.lowPower ? 12288 : 32768 });
+    r.flow.lowPower = !!S.lowPower;
     applyFlowSettings(r);
     r.v3.attachFlow(r.flow);
     r.banner.hidden = true;
@@ -229,7 +231,7 @@
 
   function resetAverages(r) {
     r.avg.fx.fill(0); r.avg.fy.fill(0); r.avg.fz.fill(0); r.avg.w = 0;
-    r.since = 0; r.history = []; r.histAcc = 0;
+    r.since = 0; r.history = []; r.histAcc = 0; r.done = false;
     if (r.sim) r.sim.readForces();
   }
 
@@ -304,13 +306,17 @@
 
   // ---------- main loop ----------
   let frameNo = 0, stepCounter = 0, rateT = performance.now(), stepsPerSec = 0;
+  let lastWork = 0;
   function frame(now) {
+    // Low power: at most ~30 frames a second
+    if (S.lowPower && now - lastWork < 31) { requestAnimationFrame(frame); return; }
+    lastWork = now;
     const list = active();
     // 3D re-voxelising takes ~0.1 s, so while a slider is dragged it runs at most 4× a second
     for (const r of list) if (r.needsRebuild && (!r.is3D || now - r.lastRebuild > 250)) { rebuild(r); r.needsRebuild = false; }
     if (running) {
       for (const r of list) {
-        if (r.sim.unstable) continue;
+        if (r.sim.unstable || r.done) continue;
         const t0 = performance.now();
         let n = 0;
         if (r.sim.isGPU) {
@@ -320,11 +326,13 @@
           r.sim.step(n);
           const st = r.sim.sync();
           const dt = (performance.now() - t0) * list.length;
-          r.spf = st === 'pending' || dt > 18 ? Math.max(1, r.spf * 0.85) : dt < 11 ? Math.min(r.is3D ? 60 : 400, r.spf * 1.1 + 1) : r.spf;
+          const cap = S.lowPower ? (r.is3D ? 16 : 100) : (r.is3D ? 60 : 400);
+          r.spf = st === 'pending' || dt > 18 ? Math.max(1, r.spf * 0.85) : dt < 11 ? Math.min(cap, r.spf * 1.1 + 1) : Math.min(cap, r.spf);
         } else if (r.sim.isAsync) {
           n = r.sim.pump(); // Web Worker: steps that finished since the last frame
         } else {
-          do { r.sim.step(1); n++; } while (performance.now() - t0 < 13 / list.length && n < 40);
+          const budget = S.lowPower ? 7 : 13;
+          do { r.sim.step(1); n++; } while (performance.now() - t0 < budget / list.length && n < 40);
         }
         r.since += n;
         if (r === list[0]) stepCounter += n;
@@ -333,7 +341,14 @@
       }
     }
     if (now - rateT > 1000) { stepsPerSec = stepCounter * 1000 / (now - rateT); stepCounter = 0; rateT = now; updateChips(); }
+    // when every tunnel is done (low power), redraw only if the camera moved, or twice a second
+    const idle = S.lowPower && list.every((r) => r.done || r.sim.unstable);
     for (const r of list) {
+      if (idle) {
+        const cam = (r.v3 && S.mode3d ? JSON.stringify(r.v3.cam) : '') + r.wrap.clientWidth + 'x' + r.wrap.clientHeight;
+        if (cam === r.idleCam && now - (r.idleDrawn || 0) < 500) continue;
+        r.idleCam = cam; r.idleDrawn = now;
+      }
       if (r.is3D) { r.v3.render(); continue; }
       renderField(r);
       if (S.streamlines && frameNo % 8 === 0) traceStreamlines(r);
@@ -348,7 +363,7 @@
 
   // ---------- canvases ----------
   function sizeCanvases(r) {
-    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const dpr = S.lowPower ? 1 : Math.min(2, window.devicePixelRatio || 1);
     // 2D canvases keep the grid's own shape, even when the tunnel box is 16:9 for the 3D view
     const w = Math.max(1, Math.round(r.wrap.clientWidth * dpr)), h = Math.max(1, Math.round(w * r.sim.ny / r.sim.nx));
     for (const c of [r.cField, r.cTrail, r.cTop]) if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
@@ -519,6 +534,7 @@
     $('angleHint').textContent = S.wind3d ? 'Air arriving from below (+) or above (−), like a crest or a gust.'
       : 'Air arriving from below (+) or above (−), like a crest or a gust. Crosswind: switch to 3D wind.';
     $('particlesLbl').firstChild.textContent = S.wind3d ? 'Smoke (from a rake ahead of the car) ' : 'Smoke particles ';
+    if (S.wind3d) autoPick3D();
     if (rigs.A.sim && S.wind3d !== rigs.A.is3D) newSim(rigs.A);
     updateHud(); updateChips(); renderLegend(); updateResults();
   }
@@ -767,7 +783,7 @@
   });
   $('qualSeg').addEventListener('click', (e) => {
     const b = e.target.closest('button[data-q]'); if (!b || b.dataset.q === S.quality) return;
-    S.quality = b.dataset.q; setPressed($('qualSeg'), 'q', S.quality); saveSettings();
+    S.quality = b.dataset.q; S.qualityManual = true; setPressed($('qualSeg'), 'q', S.quality); saveSettings();
     for (const r of active()) newSim(r);
     updateChips();
   });
@@ -780,6 +796,71 @@
         : 'Runs the airflow on your graphics card: many times faster, finer grids.';
   }
   $('gpu').addEventListener('change', (e) => { S.gpu = e.target.checked; saveSettings(); for (const r of active()) newSim(r); updateChips(); });
+
+  // ---------- low power ----------
+  function applyLowPower() {
+    $('lowPower').checked = !!S.lowPower;
+    for (const r of Object.values(rigs)) {
+      if (!r) continue;
+      r.done = false;
+      if (r.v3) r.v3.lowRes = !!S.lowPower;
+      if (r.flow) { r.flow.lowPower = !!S.lowPower; }
+      if (r.sim && !r.is3D) { sizeCanvases(r); clearTrails(r); }
+    }
+    // fewer smoke particles: the smoke has to be rebuilt
+    const r = rigs.A;
+    if (r && r.is3D && r.flow) {
+      r.flow.destroy();
+      r.flow = new Flow3D(r.v3, r.sim, r.g, r.box3, { particles: S.lowPower ? 12288 : 32768 });
+      r.flow.lowPower = !!S.lowPower;
+      applyFlowSettings(r); r.v3.attachFlow(r.flow);
+    }
+  }
+  $('lowPower').addEventListener('change', (e) => { S.lowPower = e.target.checked; S.lowPowerSet = true; saveSettings(); applyLowPower(); });
+  // phones and laptops on battery start in low power, unless the user has chosen
+  if (!S.lowPowerSet) {
+    S.lowPower = matchMedia('(pointer: coarse)').matches;
+    if (navigator.getBattery) navigator.getBattery().then((b) => { if (!S.lowPowerSet && !b.charging && !S.lowPower) { S.lowPower = true; applyLowPower(); toast('On battery: Low power mode is on.'); } }).catch(() => {});
+  }
+
+  /**
+   * Quick speed test for the 3D tunnel (~0.3 s): runs the 3D solver on a small empty grid and
+   * picks the finest grid that settles in about half a minute on this computer. Only when the
+   * user hasn't chosen a grid themselves. Returns cell updates per second.
+   */
+  let bench3d = null;
+  function speedTest3D(gl) {
+    if (bench3d !== null) return bench3d;
+    let sim = null;
+    try {
+      const nx = 64, ny = 24, nz = 32;
+      sim = new GpuLBM3D(gl, nx, ny, nz);
+      sim.setCells(new Uint8Array(nx * ny * nz));
+      sim.reset();
+      sim.step(4); sim.finish();
+      const t0 = performance.now();
+      sim.step(24); sim.finish();
+      const ms = Math.max(1, performance.now() - t0);
+      bench3d = 24 * sim.N / (ms / 1000);
+    } catch (err) { console.warn('speed test failed', err); bench3d = 0; }
+    if (sim) sim.destroy();
+    return bench3d;
+  }
+  function autoPick3D() {
+    if (S.qualityManual || !rigs.A.v3) return;
+    const rate = speedTest3D(rigs.A.v3.gl) * 0.45;   // drawing the air costs about as much again
+    if (!rate) return;
+    // work to settle ≈ 3.5 car lengths at lattice speed 0.1, on ≈ 2.7·c³ cells (c = cells per car length)
+    const seconds = (c) => 35 * c * 2.7 * c ** 3 / rate;
+    let pick = 'eco';
+    for (const q of ['low', 'medium', 'high']) if (seconds(CELLS3[q]) <= 35) pick = q;
+    const slow = seconds(CELLS3.eco) > 45;
+    if (slow && !S.lowPowerSet && !S.lowPower) { S.lowPower = true; applyLowPower(); }
+    if (pick !== S.quality) {
+      S.quality = pick; setPressed($('qualSeg'), 'q', pick); saveSettings();
+      toast(`Speed test: using the ${QUALITY_NAME[pick]} grid on this computer${slow ? ', with Low power mode' : ''}.`);
+    }
+  }
   $('particles').addEventListener('change', (e) => { S.particles = e.target.checked; for (const r of active()) clearTrails(r); saveSettings(); applyFlowSettings(rigs.A); if (rigs.A.flow && S.particles) rigs.A.flow.resetSmoke(); });
   $('streamlines').addEventListener('change', (e) => { S.streamlines = e.target.checked; for (const r of active()) { r.lines = null; if (S.streamlines) traceStreamlines(r); } saveSettings(); });
 
@@ -915,12 +996,16 @@
         continue;
       }
       const need = settleSteps(r);
+      if (r.done) { st.dataset.s = 'ok'; st.textContent = 'Done · paused to save power'; continue; }
       if (r.since < need) { st.dataset.s = 'wait'; st.textContent = `Settling ${Math.min(99, Math.round(r.since / need * 100))}%`; continue; }
       const last = r.history.slice(-40).map((h) => h[0]);
       if (!last.length) continue;
       const mean = last.reduce((x, y) => x + y, 0) / last.length;
       const spread = (Math.max(...last) - Math.min(...last)) / Math.max(1e-6, Math.abs(mean));
       if (spread < 0.03) { st.dataset.s = 'ok'; st.textContent = 'Converged'; } else { st.dataset.s = 'wave'; st.textContent = 'Unsteady wake · averaging'; }
+      // Low power: once the numbers have settled (or averaged over a long unsteady wake),
+      // stop simulating. Any change (resetAverages) starts it again.
+      if (S.lowPower && ((spread < 0.03 && r.since > need * 1.6) || r.since > need * 2.5)) { r.done = true; st.dataset.s = 'ok'; st.textContent = 'Done · paused to save power'; }
     }
   }
 
@@ -1240,6 +1325,7 @@
   setPressed($('sliceSeg'), 'slice', S.slice);
   $('slicePos').value = S.slicePos; $('slicePos').disabled = S.slice === 'off' || S.slice === 'cloud';
   renderLegend();
+  applyLowPower();
   newSim(rigs.A);
   setCompare(S.compare);
   setMode(S.wind3d ? 'wind' : S.mode3d ? '3d' : '2d');

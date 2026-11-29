@@ -20,6 +20,7 @@ No install and no server: it runs in plain JavaScript in any modern browser, on 
 - **Compare A/B**: run two setups side by side in the same wind and see the % change in every number.
 - **Dirty air**: put an identical car ahead of yours and watch the slipstream cut drag while the wings lose downforce.
 - **Share and export**: setup codes in the page link, run log as CSV or JSON (and JSON import), and a one-click Markdown report.
+- **Runs on modest computers**: a quick speed test picks the 3D grid for your machine (Eco, Fast, Balanced or Detailed), and Low power mode stops simulating once the numbers settle, caps the frame rate and draws more lightly. It switches on by itself on phones and laptops running on battery.
 - **Wind controls**: 60–340 km/h, flow angle ±10°, crosswind ±20° (3D), moving road.
 - **Three views**: air speed, pressure, swirl (vorticity), with smoke particles and streamlines.
 - **3D view**: rotate around a 3D version of the car with the live 2D airflow painted on the simulated slice. The renderer is written from scratch in WebGL2 (no Three.js).

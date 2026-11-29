@@ -213,7 +213,7 @@ void main() {
 
     render() {
       const gl = this.gl, cv = this.canvas;
-      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      const dpr = this.lowRes ? 1 : Math.min(2, window.devicePixelRatio || 1);   // low power: no high-DPI
       const w = Math.max(1, Math.round(cv.clientWidth * dpr)), h = Math.max(1, Math.round(cv.clientHeight * dpr));
       if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
       if (!this.buf.mesh) return;

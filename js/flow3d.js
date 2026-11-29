@@ -133,6 +133,7 @@ void main() {
     if (mode == 0) {
       float sp = length(q.yzw) / u0, d = sp - 1.0;
       a = d < 0.0 ? smoothstep(0.12, 0.75, -d) : 0.8 * smoothstep(0.05, 0.35, d);
+      a *= smoothstep(0.03, 0.2, sp);          // leave out the near-still air in the thin layer on the car
       col = turbo(sp / 1.6);
     } else if (mode == 1) {
       float cp = ((q.x - ref) / 3.0) / (0.5 * u0 * u0);
@@ -155,6 +156,14 @@ void main() {
   if (acc.a < 0.004) discard;
   o = acc;                                     // premultiplied alpha
 }`;
+
+  // puts the reduced-resolution cloud on screen (premultiplied alpha, smooth upscaling)
+  const COMP_FS = `#version 300 es
+precision highp float;
+uniform sampler2D tV;
+uniform vec2 screen;
+out vec4 o;
+void main() { o = texture(tV, gl_FragCoord.xy / screen); }`;
 
   const PART_VS = `#version 300 es
 void main() {
@@ -248,6 +257,7 @@ void main() { o = vC; }`;
       this.sliceProg = this._program(SLICE_VS, SLICE_FS, ['uVP', 'size', 'tM', 'tCell', 'grid', 'mode', 'axis', 'u0', 'alpha']);
       this.partProg = this._program(PART_VS, PART_FS, ['size', 'tM', 'tCell', 'grid', 'tP', 'dt', 'seed', 'life', 'scatter', 'rake', 'rakeX', 'xEnd', 'nozzles', 'texW', 'u0in']);
       this.smokeProg = this._program(SMOKE_VS, SMOKE_FS, ['size', 'tM', 'tCell', 'grid', 'tP', 'texW', 'uVP', 'u0', 'streak', 'life', 'density']);
+      this.compProg = this._program(PART_VS, COMP_FS, ['tV', 'screen']);
       this.volProg = this._program(SLICE_VS, VOL_FS, ['uVP', 'size', 'tM', 'tCell', 'grid', 'eye', 'bmin', 'bmax', 'mode', 'u0', 'stepM', 'gain']);
       this.vao = gl.createVertexArray();
       this.pTex = [0, 1].map(() => {
@@ -376,6 +386,22 @@ void main() { o = vC; }`;
       return { lo, hi };
     }
 
+    _volTarget(w, h) {
+      const gl = this.gl;
+      if (this.vt && this.vt.w === w && this.vt.h === h) return;
+      if (!this.vt) {
+        const t = gl.createTexture(), fb = gl.createFramebuffer();
+        this.vt = { t, fb };
+      }
+      gl.bindTexture(gl.TEXTURE_2D, this.vt.t);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, this.vt.fb);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.vt.t, 0);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      this.vt.w = w; this.vt.h = h;
+    }
+
     /** Where the slice is, in metres along its normal (for the UI label). */
     sliceInfo() { return this._slicePlane().metresAlong; }
 
@@ -435,13 +461,33 @@ void main() { o = vC; }`;
         gl.uniform1f(u.gain, this.mode === 0 ? 0.32 : this.mode === 1 ? 0.35 : 0.5);
         // every pixel the box covers, from inside or outside: draw its far faces, no depth test
         // (the march itself stops at the car)
+        // The cloud is soft, so it is marched at reduced resolution (half, or a third in low
+        // power) into its own texture and then scaled up: 4–9× fewer rays.
+        const W = gl.drawingBufferWidth, H = gl.drawingBufferHeight, k = this.lowPower ? 1 / 3 : 1 / 2;
+        const vw = Math.max(1, Math.round(W * k)), vh = Math.max(1, Math.round(H * k));
+        this._volTarget(vw, vh);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, this.vt.fb);
+        gl.viewport(0, 0, vw, vh);
+        gl.clearColor(0, 0, 0, 0);
+        gl.clear(gl.COLOR_BUFFER_BIT);
         gl.disable(gl.DEPTH_TEST);
+        gl.disable(gl.BLEND);
         gl.enable(gl.CULL_FACE); gl.cullFace(gl.FRONT);
-        gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
         gl.depthMask(false);
         gl.bindVertexArray(this.volVao);
         gl.drawArrays(gl.TRIANGLES, 0, 36);
         gl.disable(gl.CULL_FACE);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        gl.viewport(0, 0, W, H);
+        const C = this.compProg;
+        gl.useProgram(C.p);
+        gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, this.vt.t);
+        gl.uniform1i(C.u.tV, 3);
+        gl.uniform2f(C.u.screen, W, H);
+        gl.enable(gl.BLEND);
+        gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+        gl.bindVertexArray(this.vao);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
         gl.enable(gl.DEPTH_TEST);
         gl.depthMask(true);
         gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
@@ -474,7 +520,8 @@ void main() { o = vC; }`;
       gl.deleteBuffer(this.sliceBuf); gl.deleteBuffer(this.volBuf); gl.deleteVertexArray(this.volVao);
       gl.deleteVertexArray(this.sliceVao);
       gl.deleteVertexArray(this.vao);
-      for (const P of [this.sliceProg, this.partProg, this.smokeProg, this.volProg]) gl.deleteProgram(P.p);
+      if (this.vt) { gl.deleteTexture(this.vt.t); gl.deleteFramebuffer(this.vt.fb); }
+      for (const P of [this.sliceProg, this.partProg, this.smokeProg, this.volProg, this.compProg]) gl.deleteProgram(P.p);
     }
   }
 
