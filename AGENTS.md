@@ -203,5 +203,4 @@ This repo is worked on by both **Codex** and **Claude**. Rules so they don't tri
 - 2026-11-29 — v0.6.2: version stamps on scripts/CSS so browsers never mix old and new files. (Claude)
 - 2026-11-29 — v0.6.3: Low power mode, Eco grid, 3D speed test that picks the grid, reduced-resolution 3D cloud. (Claude)
 - 2026-11-29 — v0.7: Build a 3D model from up to six pictures (plain or AI cutout, silhouette carving, surface nets) and test it in 2D or 3D wind. (Claude)
-
 - 2026-11-29 — v0.7.1: Extracted share codes into the Node/browser UMD module setupcode.js; added round-trip and malformed-code tests to npm test, with strict suffix and road-flag validation. (Codex)

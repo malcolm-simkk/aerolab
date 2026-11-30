@@ -5,7 +5,7 @@
   "private": true,
   "scripts": {
     "test": "node tests/setupcode.test.js && node tests/mesh.test.js && node tests/photo3d.test.js && node tests/sim.test.js && node tests/sim3d.test.js",
-    "test:quick": "node tests/mesh.test.js && node tests/photo3d.test.js",
+    "test:quick": "node tests/setupcode.test.js && node tests/mesh.test.js && node tests/photo3d.test.js",
     "test:mesh": "node tests/mesh.test.js",
     "test:3d": "node tests/sim3d.test.js",
     "start": "python3 -m http.server 8000",
