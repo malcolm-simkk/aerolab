@@ -22,7 +22,7 @@ No build step, no dependencies. Plain HTML/CSS/JS loaded with classic `<script>`
 ```bash
 python3 -m http.server 8000     # then open http://localhost:8000
 # or just double-click index.html (works from file:// too)
-npm test                        # model import, 2D physics, then 3D checks (several minutes)
+npm test                        # setup codes, model import, 2D physics, then 3D checks (several minutes)
 npm run test:quick              # model-import checks only (seconds)
 npm run test:3d                 # 3D voxeliser + CPU 3D solver checks (~2 minutes)
 ```
@@ -49,6 +49,8 @@ npm run test:3d                 # 3D voxeliser + CPU 3D solver checks (~2 minute
 | `js/flow3d.js` | `Flow3D`: draws the 3D flow from the solver's textures: a ray-marched 3D cloud (the default: air faster/slower than the wind glows, or pressure, or streamwise swirl), or one slice (side / top / cross); and GPU smoke in continuous streams from a 10 × 5 nozzle rake, coloured by speed. |
 | `js/photo3d.js` | Build a 3D car from pictures (shape from silhouettes): `plainCutout()` (flood-fills the background colour from the edges), `aiCutout()` (MediaPipe DeepLab-v3 from a CDN, browser only), `sizes()`, `carve()`, `surface()` (blur + naive surface nets), `build()`. UMD; the core runs in Node. |
 | `js/photo-ui.js` | The "Build from pictures" window (`PhotoUI.init({useMesh, toast})`): six slots, cutout method, tolerance, car length, previews; hands the mesh to `useMesh()` like an imported STL. `window.AeroPhotos` is a test hook. |
+| `js/setupcode.js` | Setup-code encoder/decoder (UMD: browser and Node); malformed codes return null. |
+| `tests/setupcode.test.js` | Setup-code round-trips, Compare A/B, 3D wind and malformed-input checks. |
 | `js/app.js` | UI, rendering (field, particles, streamlines, vector car), main loop, results, A/B compare, run log. A "rig" = one tunnel (solver + geometry + canvases); rig B exists only in Compare A/B mode. |
 | `tests/sim.test.js` | Headless physics + stability checks (Node, CPU solver). |
 | `tests/mesh.test.js` | Model import checks: all four file formats, axis/unit detection, slice and outline profiles, the sample car in the tunnel. |
@@ -157,7 +159,7 @@ smoke + streamlines, probe, draw/erase obstacles, per-part forces, history chart
 - 2.4 ✅ Compare A/B: second tunnel with its own setup, same model and wind; headline numbers show B and the % change; chart overlays B dashed; run log saves both.
 
 **Phase 3 — Compare & share (v0.3)**
-- ✅ Shareable setups: a setup code (letters, digits, hyphens) in the page `#hash`, plus Copy / Paste-and-Load in the Share setup panel. Format is documented above `encodeSetup()` in app.js. **Adding or reordering a template control changes the code format**; old codes then fail to load (they fail safely, returning null).
+- ✅ Shareable setups: a setup code (letters, digits, hyphens) in the page `#hash`, plus Copy / Paste-and-Load in the Share setup panel. Format is documented above `encodeSetup()` in js/setupcode.js. **Adding or reordering a template control changes the code format**; old codes then fail to load (they fail safely, returning null).
 - ✅ Run log as JSON (copy) and JSON import (file input, sanitised).
 - ✅ One-click design report: Markdown with setup, results (A/B with % change) and per-part forces, copied to the clipboard.
 - ✅ Dirty air: per-setup "Car ahead" toggle + gap (0.25–0.9 car lengths). Tests confirm the slipstream cuts drag and the wings lose downforce.
@@ -203,4 +205,5 @@ This repo is worked on by both **Codex** and **Claude**. Rules so they don't tri
 - 2026-11-29 — v0.6.2: version stamps on scripts/CSS so browsers never mix old and new files. (Claude)
 - 2026-11-29 — v0.6.3: Low power mode, Eco grid, 3D speed test that picks the grid, reduced-resolution 3D cloud. (Claude)
 - 2026-11-29 — v0.7: Build a 3D model from up to six pictures (plain or AI cutout, silhouette carving, surface nets) and test it in 2D or 3D wind. (Claude)
+- 2026-11-29 — v0.7.1: Extracted share codes into the Node/browser UMD module setupcode.js; added round-trip and malformed-code tests to npm test, with strict suffix and road-flag validation. (Codex)
 - 2026-11-30 — v0.7.2: Added per-slot preview crops with Reset crop and fresh cutouts, plus Save as STL for the last photo model; binary STL writer tested through Mesh.parseSTL. (Codex)

@@ -35,7 +35,9 @@ No install and no server: it runs in plain JavaScript in any modern browser, on 
 python3 -m http.server 8000   # open http://localhost:8000
 ```
 
-Or open `index.html` directly. To run the tests: `npm test` (Node 18+; model import checks run first and take seconds, `npm run test:3d` runs only the 3D checks). To check the GPU solvers against the CPU ones, open `tests/gpu-check.html` (2D) and `tests/gpu3d-check.html` (3D) in a browser.
+Or open `index.html` directly. To run the tests: `npm test` (Node 18+; setup-code and model import checks run first and take seconds, `npm run test:3d` runs only the 3D checks). To check the GPU solvers against the CPU ones, open `tests/gpu-check.html` (2D) and `tests/gpu3d-check.html` (3D) in a browser.
+
+Share codes preserve the existing format, including Compare A/B (`-b-`) and 3D wind (`-w-<yaw>`). Malformed codes return `null`, including invalid road flags, extra tokens and combined A/B + 3D wind suffixes. Numeric values still clamp to the supported ranges. Run `node tests/setupcode.test.js` for just these checks.
 
 The 3D wind mode needs a graphics card with WebGL2 and float render targets (almost every desktop and laptop browser from the last few years).
 
@@ -64,6 +66,7 @@ The 3D wind mode needs a graphics card with WebGL2 and float render targets (alm
 | 3D fluid solver (CPU, reference) | `js/lbm3d.js` |
 | 3D fluid solver (GPU, WebGL2) | `js/lbm3d-gpu.js` |
 | 3D view and 3D airflow drawing | `js/view3d.js`, `js/flow3d.js` |
+| Share-code encoder/decoder (browser + Node) | `js/setupcode.js` |
 | UI, rendering, results | `js/app.js` |
 
 On a graphics card the 2D solver runs hundreds to thousands of steps per second on grids up to 640×240; without one, the CPU version runs about 100–250 steps per second on smaller grids. The 3D solver keeps the whole flow on the graphics card (the grid is packed into 2D textures, seven render targets per step) and only copies the forces back, a few times a second. The roadmap is in [AGENTS.md](AGENTS.md).
