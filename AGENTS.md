@@ -55,6 +55,7 @@ npm run test:3d                 # 3D voxeliser + CPU 3D solver checks (~2 minute
 | `tests/sim.test.js` | Headless physics + stability checks (Node, CPU solver). |
 | `tests/mesh.test.js` | Model import checks: all four file formats, axis/unit detection, slice and outline profiles, the sample car in the tunnel. |
 | `tests/gpu-check.html` | Open in a browser: checks the Web Worker solver matches the CPU exactly and the GPU solver agrees (fields within 2e-3, forces within 2%). |
+| `tests/dataset.test.js` | Training-data generator: setups are deterministic and within each control's range, about a quarter have a car ahead, a quick run writes valid rows and resumes without repeats. |
 | `tests/photo3d.test.js` | Photo-to-3D (Node): a known car drawn from six sides is rebuilt at the right size and shape, left/right are not mirrored, three views and flipped pictures work, the mesh imports and voxelises, plain cutout ignores grid lines and noise. |
 | `tests/sim3d.test.js` | 3D checks (Node, CPU reference): every template voxelises, touching parts feel no force in still air, symmetry, crosswind side-force sign and mirror image, stability. |
 | `tests/gpu3d-check.html` | Open in a browser: the 3D GPU solver against `lbm3d.js` (fields and forces). |
@@ -129,6 +130,14 @@ The app picks, in order: the GPU (unless WebGL is software-rendered), else the W
 - Background builds: `Photo3D.buildAsync()` creates a Blob worker from the self-contained `photo3DFactory`, with stage progress and AbortSignal cancellation. Keep `build()` synchronous for Node. Input masks are cloned; result triangle/grid buffers are transferred. Worker errors are shown without a main-thread fallback; closing the dialog terminates the job. Do not add outer-scope dependencies to the factory.
 - Auto cutout: plain flood fill first; if under 60% of the picture's edge matches the background colour, the AI is used. The AI module (MediaPipe tasks-vision 0.10.14 + the DeepLab-v3 model from Google's storage) is loaded by dynamic `import()` only on first use; if it fails (offline), the plain cutout is kept and the slot says so. The AI path can't run in the offline sandbox: test it in a real browser.
 
+## AI drag prediction, part 1: training data
+
+- `tools/make-dataset.js` runs the 2D CPU solver on random setups (every control uniform on its own step, toggles 50/50, a car ahead in ~25%, 80–320 km/h) and appends JSON Lines to `data/dataset-2d.jsonl` (`data/README.md` lists the fields). Case `i` + seed always gives the same setup; cases already in the file are skipped, so runs can be stopped (`--minutes`) and resumed. `--workers` uses worker_threads, one case per core.
+- It measures exactly like the app: settle 2.2 car lengths of air travel (`SETTLE_TIME`), coefficients per frontal height / car length, car ahead not counted. With a car ahead, settling is measured from 5% of the **base grid width** (`NX`, as `r.base` in app.js): `pl` has no `base` field, and reading one gave a settling time of zero and junk rows (Cd ±1.5 between windows). The tool now refuses a non-positive settling time.
+- Then 8 windows of a quarter car length each; `cdSpread` is the spread of their means.
+- 120 cases (40 per car, seed 1, grid 320) took ~50 min on 2 cores, 0 failures, 0 clamping. A leave-one-out linear model already gets R² 0.89–0.98 for Cd per car, 0.65–0.93 for Cdown: enough signal for part 2.
+- `tests/dataset.test.js` checks the sampling (deterministic, within range/step, ~25% car ahead) and a quick run end to end, including resume. `npm run dataset:quick` is a 5-second smoke run.
+
 ## Low power (v0.6.3)
 
 - **Eco grid**: 2D 200 (CPU) / 240 (GPU) cells long, 3D 32 cells per car length (`GRIDS`, `CELLS3`). Halving cells per car length is ~8× fewer 3D cells and half the steps to settle, so ~16× less work per result.
@@ -178,7 +187,7 @@ smoke + streamlines, probe, draw/erase obstacles, per-part forces, history chart
 
 **Phase 5 — Crosswind & AI**
 - ✅ Crosswind (v0.6): the 3D wind mode takes a yaw angle (±20°) and reports the side force. A 2D top-view mode is no longer needed.
-- AI drag prediction: a small surrogate model trained offline on DrivAerNet++ data, run in the browser (ONNX Runtime Web or TensorFlow.js) for instant estimates while sliders move.
+- AI drag prediction: ✅ part 1, training data from AeroLab's own 2D solver (`tools/make-dataset.js`, `data/dataset-2d.jsonl`). ⏳ part 2: a small model per car (plain JS, no library needed at this size) trained on that data, shipped as a JSON of weights, showing an instant Cd/Cdown estimate while sliders move, with its error from held-out cases. Later: DrivAerNet++ for real 3D cars.
 
 **Phase 6 — 3D**
 - ✅ 3D view (v0.5): orbit around the car with the 2D flow shown on the simulated slice plane. The physics is still 2D; the HUD says so in 3D mode.
@@ -212,3 +221,4 @@ This repo is worked on by both **Codex** and **Claude**. Rules so they don't tri
 - 2026-11-30 — v0.7.2: Added per-slot preview crops with Reset crop and fresh cutouts, plus Save as STL for the last photo model; binary STL writer tested through Mesh.parseSTL. (Codex)
 - 2026-11-30 — v0.7.3: Warn on multiple large shapes in uncropped picture slots; added Model-section Save STL for loaded meshes, with blob-count regression tests. (Codex)
 - 2026-11-30 — v0.7.5: Photo reconstruction now runs in a Blob Web Worker with stage progress, cancellation and cleanup; synchronous build retained and worker parity/error tests added. Browser verification assigned to Claude. (Codex) Merged with v0.7.1–v0.7.3 and browser-checked by Claude.
+- 2026-11-30 — AI drag prediction part 1: tools/make-dataset.js (resumable, multi-core) and data/dataset-2d.jsonl with 120 settled 2D cases; dataset tests. No UI change, no version bump. (Claude)
