@@ -652,8 +652,10 @@
     for (const b of container.querySelectorAll('button')) b.setAttribute('aria-pressed', String(b.dataset[attr] === value));
   }
 
+  // Save STL works only while the imported / photo-built model is the one on screen
+  function updateSaveSTL() { $('btnSaveSTL').disabled = !(S.tpl === 'custom' && TEMPLATES.custom?.mesh); }
   function renderModels() {
-    $('btnSaveSTL').disabled = !TEMPLATES.custom?.mesh;
+    updateSaveSTL();
     const groups = {};
     for (const [id, t] of Object.entries(TEMPLATES)) (groups[t.group] = groups[t.group] || []).push([id, t]);
     $('models').innerHTML = Object.entries(groups).map(([g, list]) => `<div class="lbl">${esc(g)}</div>` +
@@ -1261,7 +1263,7 @@
     catch (err) { toast(err && err.message ? err.message : 'Could not read that model.'); }
   });
   $('btnSaveSTL').addEventListener('click', () => {
-    const mesh = TEMPLATES.custom?.mesh;
+    const mesh = S.tpl === 'custom' && TEMPLATES.custom?.mesh;
     if (!mesh) return;
     try {
       const blob = new Blob([Photo3D.toSTL(mesh.tris)], { type: 'model/stl' });
