@@ -108,24 +108,59 @@ try {
 const app = fs.readFileSync(path.join(root, 'js/app.js'), 'utf8');
 const panel = { hidden: true, textContent: '' };
 const rig = { key: 'A', sim: {}, is3D: false, draw: new Uint8Array(4), since: 0, needsRebuild: false };
+const rigB = { ...rig, key: 'B', since: 200 };
 const state = { tpl: 'f1', speed: 250, angle: 0, moving: true, wind3d: false, compare: false };
 let params = { ...TEMPLATES.f1.defaults };
-const context = vm.createContext({ $: () => panel, S: state, active: () => [rig], P: () => params,
-  DragPredictor: P, DragModelData: bundle, settleSteps: () => 100 });
+let measured = { ready: true, cd: 1.23 };
+const context = vm.createContext({ $: () => panel, S: state, active: () => state.compare ? [rig, rigB] : [rig], P: () => params,
+  DragPredictor: P, DragModelData: bundle, settleSteps: () => 100, metrics: () => measured });
 const fn = app.slice(app.indexOf('  function updateInstantEstimate()'), app.indexOf('  function updateResults()'));
 vm.runInContext(fn, context);
 const update = () => context.updateInstantEstimate();
-update(); assert.equal(panel.hidden, false); assert.match(panel.textContent, /Instant estimate: Cd ≈/);
+update(); assert.equal(panel.hidden, false);
+const expected = P.predict(bundle, 'f1', params, 250);
+assert.equal(panel.textContent, `AI estimate (from 120 AeroLab runs): Cd ≈ ${expected.cd.toFixed(2)}, Cdown ≈ ${expected.cdown.toFixed(2)}, usually within ±${expected.error.cd.toFixed(2)} for Cd and ±${expected.error.cdown.toFixed(2)} for Cdown`);
+assert.doesNotMatch(panel.textContent, /surrogate|held-out|confidence|grid/);
 const first = panel.textContent;
+rig.since = 100; update();
+assert.equal(panel.textContent, `AI estimate was Cd ${expected.cd.toFixed(2)} · simulator: 1.23`);
+measured.cd = 1.45; update(); assert.match(panel.textContent, /simulator: 1.45$/);
+measured.ready = false; update(); assert.match(panel.textContent, /AI estimate \(from/);
+measured.ready = true;
 params.frontWing = 0; rig.needsRebuild = true; rig.since = 200; update();
 assert.equal(panel.hidden, false); assert.notEqual(panel.textContent, first);
-rig.needsRebuild = false; update(); assert.equal(panel.hidden, true);
-rig.since = 0;
-for (const [key, value] of [['wind3d', true], ['angle', 5], ['moving', false], ['tpl', 'custom']]) {
-  const previous = state[key]; state[key] = value; update(); assert.equal(panel.hidden, true, key); state[key] = previous;
+assert.match(panel.textContent, /AI estimate \(from/); // New setup must not compare against old forces.
+rig.needsRebuild = false; update(); assert.match(panel.textContent, /AI estimate was Cd/);
+for (const speed of [60, 79.9, 320.1, 340]) {
+  state.speed = speed;
+  for (const since of [0, 200]) {
+    rig.since = since; update();
+    assert.equal(panel.hidden, false); assert.equal(panel.textContent, 'AI estimate covers 80–320 km/h');
+  }
 }
-rig.draw[0] = 1; update(); assert.equal(panel.hidden, true); rig.draw[0] = 0;
-state.compare = true; update(); assert.match(panel.textContent, /A · Instant estimate/);
+rig.since = 0;
+for (const speed of [80, 320, 250]) {
+  state.speed = speed; update(); assert.match(panel.textContent, /AI estimate \(from/);
+}
+for (const speed of [250, 60]) {
+  state.speed = speed;
+  for (const [key, value] of [['wind3d', true], ['angle', 5], ['moving', false], ['tpl', 'custom'], ['tpl', 'ahmed']]) {
+    const previous = state[key]; state[key] = value; update(); assert.equal(panel.hidden, true, key); assert.equal(panel.textContent, ''); state[key] = previous;
+  }
+  rig.draw[0] = 1; update(); assert.equal(panel.hidden, true); rig.draw[0] = 0;
+}
+state.speed = 250; state.compare = true; update();
+assert.match(panel.textContent, /^A · AI estimate \(from/);
+assert.match(panel.textContent, /\| B · AI estimate was Cd .*simulator: 1.45$/);
+state.speed = 340; update();
+assert.equal(panel.textContent, 'A · AI estimate covers 80–320 km/h | B · AI estimate covers 80–320 km/h');
+// Predictor retains estimates after settling and never extrapolates for the coverage notice.
+const request = { template: 'f1', params, speed: 250, angle: 0, moving: true, settling: false };
+assert.ok(P.estimate(bundle, request).cd);
+assert.deepEqual(P.estimate(bundle, { ...request, speed: 340 }), { message: 'AI estimate covers 80–320 km/h' });
+assert.equal(P.estimate(bundle, { ...request, speed: NaN }), null);
+assert.equal(P.estimate(null, { ...request, speed: 340 }), null);
+assert.equal(P.estimate(bundle, { ...request, speed: 340, params: {} }), null);
 // Input handlers request a fresh estimate even when animation/flow is paused.
 assert.match(app, /function paramChanged\(\)[^\n]+updateInstantEstimate\(\)/);
 assert.match(app, /const windChanged[^\n]+updateInstantEstimate\(\)/);

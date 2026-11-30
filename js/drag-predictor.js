@@ -49,8 +49,13 @@
   }
   // The dataset is a 2D, zero-angle, moving-road run without user-drawn geometry.
   function estimate(bundle, state) {
-    if (state.is3D || state.angle !== 0 || !state.moving || state.drawn || !state.settling) return null;
-    return predict(bundle, state.template, state.params, state.speed);
+    if (state.is3D || state.angle !== 0 || !state.moving || state.drawn || !Number.isFinite(state.speed)) return null;
+    // Validate the model/setup before offering speed guidance, including after settling.
+    const speed = Math.max(80, Math.min(320, state.speed));
+    const result = predict(bundle, state.template, state.params, speed);
+    if (!result) return null;
+    if (speed !== state.speed) return { message: 'AI estimate covers 80–320 km/h' };
+    return { ...result, runs: Object.values(bundle.models).reduce((sum, model) => sum + model.samples, 0) };
   }
   return { features, encode, evaluate, predict, estimate };
 });

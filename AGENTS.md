@@ -225,3 +225,5 @@ This repo is worked on by both **Codex** and **Claude**. Rules so they don't tri
 
 - 2026-11-30 — v0.7.6: AI drag prediction part 2: deterministic five-fold ridge/network selection per car, shared feature encoder and predictor, JSON weights with held-out errors, and instant 2D estimates during settling. Added training/predictor tests; browser verification left to Claude. (Codex)
 - 2026-11-30 — Prediction test: retrained model compared with a 1e-9 relative tolerance (Math.tanh/exp differ in the last bits between Node versions/CPUs, 2.5e-15 seen), so `npm test` passes on any machine. When checking a test run, look at the exit status, not only the PASS lines. (Claude)
+
+- 2026-11-30 — v0.7.7: Plain-language AI estimates with per-target errors, retained Cd comparison after settling, and explicit 80–320 km/h coverage message. Updated prediction tests; browser check left to Claude. (Codex)

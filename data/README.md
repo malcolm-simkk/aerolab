@@ -40,13 +40,12 @@ with an 8-unit tanh hidden-layer network (linear outputs, 600 full-batch Adam st
 rate 0.01, weight penalty 0.01). Each fold fits input AND target normalization using only its
 training cases. Selection minimizes mean absolute error divided by each training fold's target
 standard deviation, averaged equally across Cd/Cdown. The winner is refit on all car rows.
-The displayed ± is its out-of-fold MAE in coefficient units, not training residual error,
+The displayed “usually within ±” is its out-of-fold MAE in coefficient units, not training residual error,
 a confidence interval, or a bound on an individual prediction. These same folds select the
 model, so this error can be optimistic; there is no independent final test set. More data and
 an independent evaluation are needed before making accuracy claims.
 
 Training is reproducible and takes a few seconds for 120 rows. The model approximates only
-this solver's 320-cell-base, zero-angle, moving-road setup. The app hides predictions outside
-80–320 km/h, for drawn geometry, still road, nonzero angle, other templates and 3D wind.
-Different resolution settings can shift the live result: the estimate remains labelled as a
-320-cell-base surrogate. Predictions stop displaying after the initial settling period.
+this solver's 320-cell-base, zero-angle, moving-road setup. The app shows a coverage message outside 80–320 km/h and hides estimates for drawn geometry,
+still road, nonzero angle, other templates and 3D wind.
+Different resolution settings can shift the live result: the estimate is still based on the 320-cell training runs. After the initial settling period, a short line compares the AI Cd with the live simulator Cd.
