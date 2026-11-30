@@ -957,12 +957,19 @@
       const e = DragPredictor.estimate(typeof DragModelData === 'undefined' ? null : DragModelData, {
         template: S.tpl, params: P(r.key), speed: S.speed, angle: S.angle, moving: S.moving,
         is3D: S.wind3d || r.is3D, drawn: r.draw && r.draw.some(v => v !== 0),
-        settling: r.needsRebuild || r.since < settleSteps(r),
       });
-      if (e) lines.push(`${S.compare ? r.key + ' · ' : ''}Instant estimate: Cd ≈ ${e.cd.toFixed(2)} ± ${e.error.cd.toFixed(2)}, Cdown ≈ ${e.cdown.toFixed(2)} ± ${e.error.cdown.toFixed(2)}`);
+      if (!e) continue;
+      const prefix = S.compare ? r.key + ' · ' : '';
+      if (e.message) { lines.push(prefix + e.message); continue; }
+      const m = metrics(r);
+      if (!r.needsRebuild && r.since >= settleSteps(r) && m.ready && Number.isFinite(m.cd)) {
+        lines.push(`${prefix}AI estimate was Cd ${e.cd.toFixed(2)} · simulator: ${m.cd.toFixed(2)}`);
+      } else {
+        lines.push(`${prefix}AI estimate (from ${e.runs} AeroLab runs): Cd ≈ ${e.cd.toFixed(2)}, Cdown ≈ ${e.cdown.toFixed(2)}, usually within ±${e.error.cd.toFixed(2)} for Cd and ±${e.error.cdown.toFixed(2)} for Cdown`);
+      }
     }
     el.hidden = !lines.length;
-    el.textContent = lines.length ? lines.join(' | ') + ' — 2D surrogate (320-cell base grid); ± held-out mean absolute error, not a confidence interval.' : '';
+    el.textContent = lines.join(' | ');
   }
 
   function updateResults() {
