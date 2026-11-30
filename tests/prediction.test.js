@@ -68,10 +68,23 @@ try {
   const run = spawnSync(process.execPath, ['tools/train-model.js', '--output', output], { cwd: root, encoding: 'utf8' });
   assert.equal(run.status, 0, run.stderr);
   const generated = JSON.parse(fs.readFileSync(output, 'utf8'));
-  assert.deepEqual(generated, bundle);
-  assert.equal(fs.readFileSync(path.join(temp, 'model.js'), 'utf8').replace(/\r\n/g, '\n'), fs.readFileSync(path.join(root, 'data/model-2d.js'), 'utf8').replace(/\r\n/g, '\n'));
+  // Retraining must reproduce the checked-in model. Allow rounding-level differences only:
+  // Math.tanh/exp may differ in the last bits between Node versions and CPUs (seen: 2.5e-15).
+  const near = (a, b, where = 'model') => {
+    if (typeof a === 'number' && typeof b === 'number') {
+      assert.ok(Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(a), Math.abs(b)), `${where}: ${a} vs ${b}`);
+    } else if (a && typeof a === 'object') {
+      assert.deepEqual(Object.keys(a).sort(), Object.keys(b || {}).sort(), where);
+      for (const k of Object.keys(a)) near(a[k], b[k], `${where}.${k}`);
+    } else assert.equal(a, b, where);
+  };
+  near(generated, bundle);
+  const load = (file) => { const c = vm.createContext({}); vm.runInContext(fs.readFileSync(file, 'utf8'), c); return JSON.parse(JSON.stringify(c.DragModelData)); };
+  // the browser copy (data/model-2d.js) holds exactly the checked-in JSON, and the tool writes both
+  assert.deepEqual(load(path.join(root, 'data/model-2d.js')), bundle);
+  near(load(path.join(temp, 'model.js')), bundle, 'model.js');
   const browser = vm.createContext({});
-  vm.runInContext(fs.readFileSync(path.join(temp, 'model.js'), 'utf8'), browser);
+  vm.runInContext(fs.readFileSync(path.join(root, 'data/model-2d.js'), 'utf8'), browser);
   vm.runInContext(fs.readFileSync(path.join(root, 'js/drag-predictor.js'), 'utf8'), browser);
   assert.deepEqual(JSON.parse(JSON.stringify(browser.DragModelData)), bundle);
   for (const r of rows) {
