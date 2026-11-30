@@ -1222,7 +1222,7 @@
     const tpl = TEMPLATES[S.tpl], a = metrics(rigs.A), b = S.compare && rigs.B.sim ? metrics(rigs.B) : null;
     const sim = rigs.A.sim, d3 = rigs.A.is3D, solver = d3 ? '3D GPU' : sim.isGPU ? 'GPU' : sim.isAsync ? 'CPU worker' : 'CPU';
     const L = [`# AeroLab report: ${tpl.name}${d3 ? ' (3D)' : ''}`, '',
-      `${new Date().toISOString().slice(0, 10)} · AeroLab v0.6 · ${solver} solver, grid ${d3 ? `${sim.nx}×${sim.ny}×${sim.nz}` : `${sim.nx}×${sim.ny}`} · ${rigs.A.status.textContent}`, '',
+      `${new Date().toISOString().slice(0, 10)} · AeroLab v0.7.5 · ${solver} solver, grid ${d3 ? `${sim.nx}×${sim.ny}×${sim.nz}` : `${sim.nx}×${sim.ny}`} · ${rigs.A.status.textContent}`, '',
       `**Wind:** ${S.speed} km/h, flow angle ${S.angle}°${d3 ? `, crosswind ${yawText(S.yaw)}` : ''}, road ${S.moving ? 'moving' : 'still'}`,
       `**Setup${b ? ' A' : ''}:** ${setupSummary(rigs.A) || 'default'}`];
     if (b) L.push(`**Setup B:** ${setupSummary(rigs.B) || 'default'}`);

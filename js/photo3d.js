@@ -22,8 +22,15 @@
  *
  * The core (no DOM) runs in Node for the tests; aiCutout() needs a browser.
  */
-(function (root) {
+(function (root, factory) {
+  const api = factory();
+  api.factorySource = factory.toString();
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+  else root.Photo3D = api;
+})(typeof window !== 'undefined' ? window : globalThis, function photo3DFactory() {
   'use strict';
+  // Keep this factory self-contained: the Blob worker copies its source.
+
 
   const VIEWS = ['left', 'right', 'front', 'rear', 'top', 'bottom'];
   const VIEW_NAMES = { left: 'Left side', right: 'Right side', front: 'Front', rear: 'Rear', top: 'Top', bottom: 'Bottom' };
@@ -265,7 +272,8 @@
    * Everything after the cutouts: views = {name: {mask, flip}} (masks need not be cropped),
    * length in metres. Returns {name, tris, dims, grid} ready for Mesh.prepare().
    */
-  function build(views, length, opts = {}) {
+  function build(views, length, opts = {}, onProgress = () => {}) {
+    onProgress({ stage: 'Preparing silhouettes', value: 0 });
     const cropped = {};
     for (const k of VIEWS) if (views[k] && views[k].mask) {
       const c = crop(views[k].mask);
@@ -273,12 +281,70 @@
     }
     const byName = Object.fromEntries(Object.entries(cropped).map(([k, v]) => [k, v.mask]));
     const dims = sizes(byName, length);
+    onProgress({ stage: 'Carving the model', value: 1 });
     const grid = carve(cropped, dims, opts.cells || 140);
     let filled = 0;
     for (const c of grid.occ) filled += c;
     if (filled < 50) throw new Error('The pictures don\'t agree on a shape. Check that each picture is in the right slot, and try Flip on the side views.');
+    onProgress({ stage: 'Smoothing and meshing', value: 2 });
     const tris = surface(grid, opts.smooth ?? 1);
+    onProgress({ stage: 'Model ready', value: 3 });
     return { name: opts.name || 'Photo model', tris, dims, grid, filled };
+  }
+
+  // ---------- asynchronous build (browser) ----------
+  function buildWorkerMain(P) {
+    self.onmessage = ({ data }) => {
+      try {
+        const result = P.build(data.views, data.length, data.opts, progress => {
+          self.postMessage({ type: 'progress', progress });
+        });
+        self.postMessage({ type: 'result', result }, [result.tris.buffer, result.grid.occ.buffer]);
+      } catch (err) {
+        self.postMessage({ type: 'error', message: err.message || 'Could not build the model.' });
+      }
+    };
+  }
+
+  // No importScripts, fetch, or extra worker asset: also usable on GitHub Pages.
+  function workerSource() {
+    return `const P = (${photo3DFactory.toString()})();(${buildWorkerMain.toString()})(P);`;
+  }
+
+  /** Build in a fresh worker. Input masks are cloned, never detached from previews.
+   * The returned result has the same shape as build(). Stage progress is 0..3.
+   * Rejects on worker failure; never falls back to blocking the main thread.
+   */
+  function buildAsync(views, length, opts = {}, { onProgress = () => {}, signal } = {}) {
+    return new Promise((resolve, reject) => {
+      let worker = null, url = null, settled = false;
+      const finish = (error, result) => {
+        if (settled) return;
+        settled = true;
+        if (worker) worker.terminate();
+        if (url) URL.revokeObjectURL(url);
+        signal?.removeEventListener('abort', cancel);
+        if (error) reject(error); else resolve(result);
+      };
+      const cancel = () => { const err = new Error('Build cancelled.'); err.name = 'AbortError'; finish(err); };
+      if (signal?.aborted) { cancel(); return; }
+      try {
+        if (typeof Worker === 'undefined') throw new Error('This browser cannot build models in a Web Worker.');
+        url = URL.createObjectURL(new Blob([workerSource()], { type: 'text/javascript' }));
+        worker = new Worker(url);
+        worker.onmessage = ({ data }) => {
+          if (settled) return;
+          if (data.type === 'progress') {
+            try { onProgress(data.progress); } catch (err) { finish(err); }
+          } else if (data.type === 'result') finish(null, data.result);
+          else if (data.type === 'error') finish(new Error(data.message));
+        };
+        worker.onerror = (event) => { event.preventDefault?.(); finish(new Error(event.message || 'The model worker failed. Please try again.')); };
+        worker.onmessageerror = () => finish(new Error('Could not receive the built model. Please try again.'));
+        signal?.addEventListener('abort', cancel, { once: true });
+        worker.postMessage({ views, length, opts });
+      } catch (err) { finish(err); }
+    });
   }
 
   // ---------- AI cutout (browser) ----------
@@ -325,7 +391,6 @@
     return { mask: out };
   }
 
-  const api = { VIEWS, VIEW_NAMES, plainCutout, aiCutout, loadAI, largestBlob, fillHoles, bbox, crop, sizes, carve, surface, build, PROJECT };
-  if (typeof module !== 'undefined' && module.exports) module.exports = api;
-  else root.Photo3D = api;
-})(typeof window !== 'undefined' ? window : globalThis);
+  const api = { VIEWS, VIEW_NAMES, plainCutout, aiCutout, loadAI, largestBlob, fillHoles, bbox, crop, sizes, carve, surface, build, buildAsync, workerSource, PROJECT };
+  return api;
+});

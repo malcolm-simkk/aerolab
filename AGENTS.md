@@ -120,6 +120,7 @@ The app picks, in order: the GPU (unless WebGL is software-rendered), else the W
 - Sizes come from the cropped silhouettes' proportions and the length the user types: side → height, top → width, else front/rear proportions. Needs a side or top view, and at least two pictures.
 - Carving keeps a cell only if every picture sees car there; each mask is grown by 1.2% first so photos that don't line up perfectly don't shave thin parts. 140 cells along the length, then a 1-2-1 blur and surface nets at 0.5.
 - A silhouette method can't see concave or hidden shapes (a spoiler above the body looks the same as one on the other side; a dished bonnet stays filled). Say so if asked.
+- Background builds: `Photo3D.buildAsync()` creates a Blob worker from the self-contained `photo3DFactory`, with stage progress and AbortSignal cancellation. Keep `build()` synchronous for Node. Input masks are cloned; result triangle/grid buffers are transferred. Worker errors are shown without a main-thread fallback; closing the dialog terminates the job. Do not add outer-scope dependencies to the factory.
 - Auto cutout: plain flood fill first; if under 60% of the picture's edge matches the background colour, the AI is used. The AI module (MediaPipe tasks-vision 0.10.14 + the DeepLab-v3 model from Google's storage) is loaded by dynamic `import()` only on first use; if it fails (offline), the plain cutout is kept and the slot says so. The AI path can't run in the offline sandbox: test it in a real browser.
 
 ## Low power (v0.6.3)
@@ -201,3 +202,4 @@ This repo is worked on by both **Codex** and **Claude**. Rules so they don't tri
 - 2026-11-29 — v0.6.2: version stamps on scripts/CSS so browsers never mix old and new files. (Claude)
 - 2026-11-29 — v0.6.3: Low power mode, Eco grid, 3D speed test that picks the grid, reduced-resolution 3D cloud. (Claude)
 - 2026-11-29 — v0.7: Build a 3D model from up to six pictures (plain or AI cutout, silhouette carving, surface nets) and test it in 2D or 3D wind. (Claude)
+- 2026-11-30 — v0.7.5: Photo reconstruction now runs in a Blob Web Worker with stage progress, cancellation and cleanup; synchronous build retained and worker parity/error tests added. Browser verification assigned to Claude. (Codex)

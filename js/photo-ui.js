@@ -14,7 +14,7 @@
 
   function init({ useMesh, toast }) {
     const slots = {};
-    let method = 'auto', tol = 0.14;
+    let method = 'auto', tol = 0.14, buildController = null, pendingPictures = 0;
 
     const dlg = document.createElement('dialog');
     dlg.className = 'photos';
@@ -25,6 +25,7 @@
         <button class="btn small" type="button" data-close>Close</button>
       </div>
       <p class="hint">Add pictures of the car from at least two sides. The side plus the top and front works well; all six is best. Blueprints (plain drawings) give the most accurate shape; photos of a real car work too. Crop each picture to one view of the car, and drop several at once if their names say which side they show.</p>
+      <fieldset id="phInputs" style="border:0;padding:0;margin:0;min-width:0">
       <div class="ph-grid">${P.VIEWS.map((v) => `
         <div class="ph-slot" data-view="${v}">
           <div class="ph-top"><b>${P.VIEW_NAMES[v]}</b><span class="ph-tip">${{ left: 'nose on the left', right: 'nose on the right', top: 'nose on the left', bottom: 'nose on the left', front: '', rear: '' }[v]}</span></div>
@@ -53,6 +54,8 @@
           <div class="hint">Road car ≈ 4.5 m, hatchback ≈ 4.0 m, F1 ≈ 5.6 m. The width and height come from the pictures.</div>
         </div>
       </div>
+      </fieldset>
+      <div id="phProgress" hidden><progress id="phProgressBar" max="3" value="0" aria-label="Model build progress"></progress><span id="phProgressText" role="status" aria-live="polite"></span></div>
       <div class="ph-foot">
         <span class="hint" id="phMsg"></span>
         <button class="btn primary" type="button" id="phBuild" disabled>Build and test in the tunnel</button>
@@ -72,6 +75,7 @@
       el.addEventListener('dragleave', () => el.classList.remove('drop'));
       el.addEventListener('drop', (e) => {
         e.preventDefault(); e.stopPropagation(); el.classList.remove('drop');
+        if (buildController) return;
         const f = [...e.dataTransfer.files].find((x) => x.type.startsWith('image/'));
         if (f) load(view, f);
       });
@@ -80,6 +84,7 @@
     dlg.addEventListener('dragover', (e) => e.preventDefault());
     dlg.addEventListener('drop', (e) => {
       e.preventDefault();
+      if (buildController) return;
       const files = [...e.dataTransfer.files].filter((f) => f.type.startsWith('image/'));
       const free = P.VIEWS.filter((v) => !slots[v].img);
       for (const f of files) {
@@ -97,6 +102,7 @@
     async function load(view, file) {
       const sl = slots[view];
       status(view, 'Reading…');
+      pendingPictures++; refresh();
       try {
         const bmp = await createImageBitmap(file);
         const k = Math.min(1, MAX / Math.max(bmp.width, bmp.height));
@@ -109,11 +115,16 @@
       } catch (err) {
         console.warn(err);
         status(view, 'Could not read that picture.', true);
-      }
+      } finally { pendingPictures--; refresh(); }
     }
 
     /** Cut the car out of one picture with the chosen method. */
     async function cut(view) {
+      pendingPictures++; refresh();
+      try { await cutPicture(view); } finally { pendingPictures--; refresh(); }
+    }
+
+    async function cutPicture(view) {
       const sl = slots[view];
       if (!sl.img) return;
       const data = sl.img.getContext('2d').getImageData(0, 0, sl.img.width, sl.img.height);
@@ -182,6 +193,7 @@
     }
 
     function refresh() {
+      if (buildController) return;
       const v = chosen(), n = Object.keys(v).length, L = +$('#phLen').value || 4.5;
       let msg = '', dims = '';
       try {
@@ -194,7 +206,8 @@
       if (!msg && n < 2) msg = n ? 'Add at least one more picture.' : 'Add the pictures to start.';
       $('#phDims').textContent = dims;
       $('#phMsg').textContent = msg;
-      $('#phBuild').disabled = !!msg;
+      $('#phBuild').disabled = !!msg || pendingPictures > 0;
+      if (pendingPictures) $('#phMsg').textContent = 'Finishing picture cutouts…';
     }
 
     $('#phMethod').addEventListener('click', (e) => {
@@ -211,20 +224,45 @@
     });
     $('#phLen').addEventListener('input', refresh);
     $('[data-close]').addEventListener('click', () => dlg.close());
+    dlg.addEventListener('close', () => buildController?.abort());
+    dlg.addEventListener('cancel', () => buildController?.abort());
 
     $('#phBuild').addEventListener('click', async () => {
+      if (buildController || pendingPictures) return;
+      const controller = new AbortController();
+      buildController = controller;
       const btn = $('#phBuild');
       btn.disabled = true; btn.textContent = 'Building…';
-      await new Promise((r) => setTimeout(r, 30));
+      $('#phInputs').disabled = true;
+      $('#phMsg').textContent = '';
+      $('#phProgress').hidden = false;
+      $('#phProgressBar').value = 0;
+      $('#phProgressText').textContent = 'Starting model build…';
+      let error = '';
       try {
-        const out = P.build(chosen(), +$('#phLen').value || 4.5, { cells: 140, name: 'Photo model' });
-        dlg.close();
+        const out = await P.buildAsync(chosen(), +$('#phLen').value || 4.5, { cells: 140, name: 'Photo model' }, {
+          signal: controller.signal,
+          onProgress: ({ stage, value }) => {
+            if (buildController !== controller) return;
+            $('#phProgressBar').value = value;
+            $('#phProgressText').textContent = stage;
+          },
+        });
+        if (controller.signal.aborted) return;
         useMesh({ name: out.name, tris: out.tris });
+        dlg.close();
       } catch (err) {
-        $('#phMsg').textContent = err.message;
+        if (err.name !== 'AbortError') error = err.message;
+      } finally {
+        if (buildController === controller) {
+          buildController = null;
+          $('#phInputs').disabled = false;
+          $('#phProgress').hidden = true;
+          btn.textContent = 'Build and test in the tunnel';
+          refresh();
+          if (error) $('#phMsg').textContent = error;
+        }
       }
-      btn.textContent = 'Build and test in the tunnel';
-      refresh();
     });
 
     // the button in the Model section
