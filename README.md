@@ -9,7 +9,9 @@ set the wind speed, angle and crosswind, and watch the air flow around it live, 
 
 No install and no server: it runs in plain JavaScript in any modern browser, on the graphics card when there is one.
 
-## Features (v0.7.5)
+## Features (v0.7.6)
+
+- **Instant 2D estimates** for F1, supercar and road-car setups while the flow settles, updated as sliders move. Each shows held-out mean absolute error (not a confidence interval). Trained on 40 cases per car at base grid 320; these are approximate 2D solver values, not real-car or 3D coefficients. Estimates hide for 3D wind, other models, drawn geometry, nonzero flow angle, a stationary road, or speeds outside 80–320 km/h. Compare A/B shows each settling setup separately.
 
 - **Build a car from pictures (new in v0.7)**: add pictures of a car from the side, front, top and so on (up to six), and AeroLab cuts the car out of each one, carves a 3D model that matches every outline, and puts it in the tunnel. Blueprints and photos on a plain background use a fast colour cutout; busy street photos use an AI cutout (Google MediaPipe, about 3 MB, downloaded the first time). The pictures never leave your device. Drag a rectangle on a preview to crop one view out of a blueprint sheet; load the sheet into multiple slots for different views. Reset crop restores the full picture. Uncropped pictures with several large shapes show a prompt to pick one view. After building, reopen the window and choose **Save as STL** to download the last built model (binary STL, coordinates in metres). Building runs in the background (a Web Worker) with a progress bar, so the page never freezes; closing the window cancels it.
 - **Full 3D wind tunnel (new in v0.6)**: the whole car in a box of air, simulated in 3D on your graphics card (D3Q19 lattice Boltzmann, up to about a million cells). Air goes over, under and around the sides; crosswind up to ±20° with the side force it creates; a 3D cloud showing where the air is slower or faster than the wind (or pressure, or the swirling vortices behind the car); a slice through the air (side, top or cross-section); and smoke streams from a rake of nozzles ahead of the car, carried by the simulated flow and coloured by speed. Coefficients use the car's frontal area, like published figures.
@@ -85,3 +87,10 @@ On a graphics card the 2D solver runs hundreds to thousands of steps per second 
 ## Credits
 
 Built by Malcolm Sim (UNIMAS). Turbo colour map by Google (Apache-2.0). Reference shapes: Ahmed body (Ahmed et al., 1984), NACA 4-digit airfoils.
+
+### Training the instant estimates
+
+Run `npm run train:model` to regenerate `data/model-2d.json` and its identical classic-script
+companion `data/model-2d.js` (for offline/file:// use). Plain Node, no dependencies; training
+120 rows takes a few seconds. See [data/README.md](data/README.md) for features, validation,
+and limitations. Run `npm run test:prediction` for focused training and predictor tests.

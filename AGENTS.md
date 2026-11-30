@@ -187,7 +187,7 @@ smoke + streamlines, probe, draw/erase obstacles, per-part forces, history chart
 
 **Phase 5 — Crosswind & AI**
 - ✅ Crosswind (v0.6): the 3D wind mode takes a yaw angle (±20°) and reports the side force. A 2D top-view mode is no longer needed.
-- AI drag prediction: ✅ part 1, training data from AeroLab's own 2D solver (`tools/make-dataset.js`, `data/dataset-2d.jsonl`). ⏳ part 2: a small model per car (plain JS, no library needed at this size) trained on that data, shipped as a JSON of weights, showing an instant Cd/Cdown estimate while sliders move, with its error from held-out cases. Later: DrivAerNet++ for real 3D cars.
+- AI drag prediction: ✅ part 1, training data from AeroLab's own 2D solver (`tools/make-dataset.js`, `data/dataset-2d.jsonl`). ✅ part 2 (v0.7.6): a small model per car (plain JS, no library needed at this size) trained on that data, shipped as a JSON of weights, showing an instant Cd/Cdown estimate while sliders move, with its error from held-out cases. Later: DrivAerNet++ for real 3D cars.
 
 **Phase 6 — 3D**
 - ✅ 3D view (v0.5): orbit around the car with the 2D flow shown on the simulated slice plane. The physics is still 2D; the HUD says so in 3D mode.
@@ -222,3 +222,5 @@ This repo is worked on by both **Codex** and **Claude**. Rules so they don't tri
 - 2026-11-30 — v0.7.3: Warn on multiple large shapes in uncropped picture slots; added Model-section Save STL for loaded meshes, with blob-count regression tests. (Codex)
 - 2026-11-30 — v0.7.5: Photo reconstruction now runs in a Blob Web Worker with stage progress, cancellation and cleanup; synchronous build retained and worker parity/error tests added. Browser verification assigned to Claude. (Codex) Merged with v0.7.1–v0.7.3 and browser-checked by Claude.
 - 2026-11-30 — AI drag prediction part 1: tools/make-dataset.js (resumable, multi-core) and data/dataset-2d.jsonl with 120 settled 2D cases; dataset tests. No UI change, no version bump. (Claude)
+
+- 2026-11-30 — v0.7.6: AI drag prediction part 2: deterministic five-fold ridge/network selection per car, shared feature encoder and predictor, JSON weights with held-out errors, and instant 2D estimates during settling. Added training/predictor tests; browser verification left to Claude. (Codex)
