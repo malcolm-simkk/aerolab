@@ -1,15 +1,15 @@
 {
   "name": "aerolab",
-  "version": "0.7.0",
+  "version": "0.7.5",
   "description": "A browser wind tunnel for cars: 2D and full 3D lattice Boltzmann airflow (3D on the GPU), drag, downforce and crosswind, with 3D model import.",
   "private": true,
   "scripts": {
-    "test": "node tests/mesh.test.js && node tests/photo3d.test.js && node tests/sim.test.js && node tests/sim3d.test.js",
-    "test:quick": "node tests/mesh.test.js && node tests/photo3d.test.js",
+    "test": "node tests/setupcode.test.js && node tests/mesh.test.js && node tests/photo3d.test.js && node tests/photo-worker.test.js && node tests/sim.test.js && node tests/sim3d.test.js",
+    "test:quick": "node tests/setupcode.test.js && node tests/mesh.test.js && node tests/photo3d.test.js && node tests/photo-worker.test.js",
     "test:mesh": "node tests/mesh.test.js",
     "test:3d": "node tests/sim3d.test.js",
     "start": "python3 -m http.server 8000",
-    "test:photo": "node tests/photo3d.test.js"
+    "test:photo": "node tests/photo3d.test.js && node tests/photo-worker.test.js"
   },
   "engines": {
     "node": ">=18"

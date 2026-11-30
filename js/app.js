@@ -1,7 +1,7 @@
 /*
  * AeroLab — UI, rendering and the main loop.
  * Depends on: Colormaps (colormaps.js), LBM (lbm.js), GpuLBM (lbm-gpu.js), WorkerLBM (lbm-worker.js),
- * Geometry (geometry.js), Mesh (mesh.js), View3D (view3d.js), and for the 3D wind tunnel
+ * Geometry (geometry.js), SetupCode (setupcode.js), Mesh (mesh.js), View3D (view3d.js), and for the 3D wind tunnel
  * Voxel (voxel.js), LBM3D (lbm3d.js), GpuLBM3D (lbm3d-gpu.js), Flow3D (flow3d.js).
  *
  * A "rig" is one tunnel: its solver, geometry, drawing layer, averages and canvases.
@@ -652,7 +652,10 @@
     for (const b of container.querySelectorAll('button')) b.setAttribute('aria-pressed', String(b.dataset[attr] === value));
   }
 
+  // Save STL works only while the imported / photo-built model is the one on screen
+  function updateSaveSTL() { $('btnSaveSTL').disabled = !(S.tpl === 'custom' && TEMPLATES.custom?.mesh); }
   function renderModels() {
+    updateSaveSTL();
     const groups = {};
     for (const [id, t] of Object.entries(TEMPLATES)) (groups[t.group] = groups[t.group] || []).push([id, t]);
     $('models').innerHTML = Object.entries(groups).map(([g, list]) => `<div class="lbl">${esc(g)}</div>` +
@@ -1132,49 +1135,11 @@
   });
 
   // ---------- share: setup codes in the page link ----------
-  // Format (letters, digits and hyphens only, so it fits in a #link):
-  //   <model>-<speed>-<angle>-<road 0/1>-a-<setup A values…>[-b-<setup B values…>][-w-<crosswind°>]
-  // A trailing "w" means the 3D wind tunnel (never together with B: no Compare A/B in 3D).
-  // Values follow the template's control order; toggles 0/1, choices by index,
-  // fractional sliders ×100, negative numbers with an "n" prefix.
-  const num = (v) => (v < 0 ? `n${-v}` : String(v));
-  const unnum = (x) => { if (!/^n?\d+$/.test(x || '')) throw new Error('bad'); return x[0] === 'n' ? -Number(x.slice(1)) : Number(x); };
-  function encodeSetup() {
-    const tpl = TEMPLATES[S.tpl];
-    const vals = (key) => tpl.controls.map((c) => {
-      const v = P(key)[c.key];
-      if (c.type === 'toggle') return v ? 1 : 0;
-      if (c.type === 'choice') return Math.max(0, c.options.findIndex((o) => o[0] === v));
-      return num(Math.round(c.step < 1 ? v * 100 : v));
-    }).join('-');
-    return [S.tpl, num(S.speed), num(S.angle), S.moving ? 1 : 0, 'a', vals('A')].concat(S.compare ? ['b', vals('B')] : [], S.wind3d ? ['w', num(S.yaw)] : []).join('-');
-  }
-  function decodeSetup(code) {
-    try {
-      const t = String(code).trim().replace(/^#/, '').split('-');
-      const id = t[0];
-      if (!Object.prototype.hasOwnProperty.call(TEMPLATES, id) || t[4] !== 'a') return null;
-      const tpl = TEMPLATES[id];
-      const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
-      let i = 5;
-      const read = () => {
-        const out = { ...tpl.defaults };
-        for (const c of tpl.controls) {
-          const x = t[i++];
-          if (c.type === 'toggle') { if (x !== '0' && x !== '1') throw new Error('bad'); out[c.key] = x === '1'; }
-          else if (c.type === 'choice') { const o = c.options[unnum(x)]; if (!o) throw new Error('bad'); out[c.key] = o[0]; }
-          else { const v = unnum(x); out[c.key] = clamp(c.step < 1 ? v / 100 : v, c.min, c.max); }
-        }
-        return out;
-      };
-      const A = read();
-      let B = null;
-      if (t[i] === 'b') { i++; B = read(); }
-      let wind = false, yaw = 0;
-      if (t[i] === 'w') { wind = true; yaw = clamp(unnum(t[i + 1]), -20, 20); }
-      return { tpl: id, speed: clamp(Math.round(unnum(t[1]) / 10) * 10, 60, 340), angle: clamp(unnum(t[2]), -10, 10), moving: t[3] === '1', A, B: wind ? null : B, wind, yaw };
-    } catch { return null; }
-  }
+  const { decodeSetup } = SetupCode;
+  const encodeSetup = () => SetupCode.encodeSetup({
+    tpl: S.tpl, speed: S.speed, angle: S.angle, moving: S.moving,
+    A: P('A'), B: S.compare ? P('B') : null, wind: S.wind3d, yaw: S.yaw,
+  });
   let lastHash = '';
   function adoptSetup(d) {
     S.tpl = d.tpl; S.speed = d.speed; S.angle = d.angle; S.moving = d.moving;
@@ -1222,7 +1187,7 @@
     const tpl = TEMPLATES[S.tpl], a = metrics(rigs.A), b = S.compare && rigs.B.sim ? metrics(rigs.B) : null;
     const sim = rigs.A.sim, d3 = rigs.A.is3D, solver = d3 ? '3D GPU' : sim.isGPU ? 'GPU' : sim.isAsync ? 'CPU worker' : 'CPU';
     const L = [`# AeroLab report: ${tpl.name}${d3 ? ' (3D)' : ''}`, '',
-      `${new Date().toISOString().slice(0, 10)} · AeroLab v0.6 · ${solver} solver, grid ${d3 ? `${sim.nx}×${sim.ny}×${sim.nz}` : `${sim.nx}×${sim.ny}`} · ${rigs.A.status.textContent}`, '',
+      `${new Date().toISOString().slice(0, 10)} · AeroLab v0.7.5 · ${solver} solver, grid ${d3 ? `${sim.nx}×${sim.ny}×${sim.nz}` : `${sim.nx}×${sim.ny}`} · ${rigs.A.status.textContent}`, '',
       `**Wind:** ${S.speed} km/h, flow angle ${S.angle}°${d3 ? `, crosswind ${yawText(S.yaw)}` : ''}, road ${S.moving ? 'moving' : 'still'}`,
       `**Setup${b ? ' A' : ''}:** ${setupSummary(rigs.A) || 'default'}`];
     if (b) L.push(`**Setup B:** ${setupSummary(rigs.B) || 'default'}`);
@@ -1296,6 +1261,18 @@
     await new Promise((res) => setTimeout(res, 30));
     try { useMesh(Mesh.parseFile(file.name, await file.arrayBuffer())); }
     catch (err) { toast(err && err.message ? err.message : 'Could not read that model.'); }
+  });
+  $('btnSaveSTL').addEventListener('click', () => {
+    const mesh = S.tpl === 'custom' && TEMPLATES.custom?.mesh;
+    if (!mesh) return;
+    try {
+      const blob = new Blob([Photo3D.toSTL(mesh.tris)], { type: 'model/stl' });
+      const url = URL.createObjectURL(blob), link = document.createElement('a');
+      const stem = String(mesh.name || 'model').replace(/\.(stl|obj|glb)$/i, '').replace(/[^a-z0-9_-]+/gi, '-');
+      link.href = url; link.download = `${stem || 'model'}.stl`;
+      document.body.appendChild(link); link.click(); link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (err) { toast(`Could not save STL: ${err.message}`); }
   });
   if (window.PhotoUI) PhotoUI.init({ useMesh, toast });
   $('btnSample').addEventListener('click', () => {

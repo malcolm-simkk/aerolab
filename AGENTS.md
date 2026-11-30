@@ -22,7 +22,7 @@ No build step, no dependencies. Plain HTML/CSS/JS loaded with classic `<script>`
 ```bash
 python3 -m http.server 8000     # then open http://localhost:8000
 # or just double-click index.html (works from file:// too)
-npm test                        # model import, 2D physics, then 3D checks (several minutes)
+npm test                        # setup codes, model import, 2D physics, then 3D checks (several minutes)
 npm run test:quick              # model-import checks only (seconds)
 npm run test:3d                 # 3D voxeliser + CPU 3D solver checks (~2 minutes)
 ```
@@ -49,6 +49,8 @@ npm run test:3d                 # 3D voxeliser + CPU 3D solver checks (~2 minute
 | `js/flow3d.js` | `Flow3D`: draws the 3D flow from the solver's textures: a ray-marched 3D cloud (the default: air faster/slower than the wind glows, or pressure, or streamwise swirl), or one slice (side / top / cross); and GPU smoke in continuous streams from a 10 × 5 nozzle rake, coloured by speed. |
 | `js/photo3d.js` | Build a 3D car from pictures (shape from silhouettes): `plainCutout()` (flood-fills the background colour from the edges), `aiCutout()` (MediaPipe DeepLab-v3 from a CDN, browser only), `sizes()`, `carve()`, `surface()` (blur + naive surface nets), `build()`. UMD; the core runs in Node. |
 | `js/photo-ui.js` | The "Build from pictures" window (`PhotoUI.init({useMesh, toast})`): six slots, cutout method, tolerance, car length, previews; hands the mesh to `useMesh()` like an imported STL. `window.AeroPhotos` is a test hook. |
+| `js/setupcode.js` | Setup-code encoder/decoder (UMD: browser and Node); malformed codes return null. |
+| `tests/setupcode.test.js` | Setup-code round-trips, Compare A/B, 3D wind and malformed-input checks. |
 | `js/app.js` | UI, rendering (field, particles, streamlines, vector car), main loop, results, A/B compare, run log. A "rig" = one tunnel (solver + geometry + canvases); rig B exists only in Compare A/B mode. |
 | `tests/sim.test.js` | Headless physics + stability checks (Node, CPU solver). |
 | `tests/mesh.test.js` | Model import checks: all four file formats, axis/unit detection, slice and outline profiles, the sample car in the tunnel. |
@@ -120,6 +122,11 @@ The app picks, in order: the GPU (unless WebGL is software-rendered), else the W
 - Sizes come from the cropped silhouettes' proportions and the length the user types: side → height, top → width, else front/rear proportions. Needs a side or top view, and at least two pictures.
 - Carving keeps a cell only if every picture sees car there; each mask is grown by 1.2% first so photos that don't line up perfectly don't shave thin parts. 140 cells along the length, then a 1-2-1 blur and surface nets at 0.5.
 - A silhouette method can't see concave or hidden shapes (a spoiler above the body looks the same as one on the other side; a dished bonnet stays filled). Say so if asked.
+- Multiple shapes: `plainCutout().largeBlobCount` counts components strictly over 15% of the largest after noise removal, before retaining the largest. Uncropped slots with more than one show the drag-to-pick warning (including AI/fallback paths).
+- Model-section Save STL uses `TEMPLATES.custom.mesh.tris` and `Photo3D.toSTL` for the loaded imported, sample or photo model. Enabled only while that model is selected (`S.tpl === 'custom'`, `updateSaveSTL()` in `renderModels`); exports original coordinates/units, without setup-slider transforms.
+- Preview cropping: drag on a loaded preview to crop, or use Reset crop to restore the full source. Each slot retains its own original image and crop in source pixels; cutout reruns on the crop. Flip only changes display/carving orientation. Stale asynchronous cutouts must not replace a newer crop or picture.
+- STL export: `Photo3D.toSTL(tris)` returns a binary STL ArrayBuffer in metres (x from nose, y up, z across), preserving triangle order and winding. Save as STL in the picture window downloads the last successful build; reopen the window after building to save it. STL has no standard unit field: import using metres.
+- Background builds: `Photo3D.buildAsync()` creates a Blob worker from the self-contained `photo3DFactory`, with stage progress and AbortSignal cancellation. Keep `build()` synchronous for Node. Input masks are cloned; result triangle/grid buffers are transferred. Worker errors are shown without a main-thread fallback; closing the dialog terminates the job. Do not add outer-scope dependencies to the factory.
 - Auto cutout: plain flood fill first; if under 60% of the picture's edge matches the background colour, the AI is used. The AI module (MediaPipe tasks-vision 0.10.14 + the DeepLab-v3 model from Google's storage) is loaded by dynamic `import()` only on first use; if it fails (offline), the plain cutout is kept and the slot says so. The AI path can't run in the offline sandbox: test it in a real browser.
 
 ## Low power (v0.6.3)
@@ -155,7 +162,7 @@ smoke + streamlines, probe, draw/erase obstacles, per-part forces, history chart
 - 2.4 ✅ Compare A/B: second tunnel with its own setup, same model and wind; headline numbers show B and the % change; chart overlays B dashed; run log saves both.
 
 **Phase 3 — Compare & share (v0.3)**
-- ✅ Shareable setups: a setup code (letters, digits, hyphens) in the page `#hash`, plus Copy / Paste-and-Load in the Share setup panel. Format is documented above `encodeSetup()` in app.js. **Adding or reordering a template control changes the code format**; old codes then fail to load (they fail safely, returning null).
+- ✅ Shareable setups: a setup code (letters, digits, hyphens) in the page `#hash`, plus Copy / Paste-and-Load in the Share setup panel. Format is documented above `encodeSetup()` in js/setupcode.js. **Adding or reordering a template control changes the code format**; old codes then fail to load (they fail safely, returning null).
 - ✅ Run log as JSON (copy) and JSON import (file input, sanitised).
 - ✅ One-click design report: Markdown with setup, results (A/B with % change) and per-part forces, copied to the clipboard.
 - ✅ Dirty air: per-setup "Car ahead" toggle + gap (0.25–0.9 car lengths). Tests confirm the slipstream cuts drag and the wings lose downforce.
@@ -201,3 +208,7 @@ This repo is worked on by both **Codex** and **Claude**. Rules so they don't tri
 - 2026-11-29 — v0.6.2: version stamps on scripts/CSS so browsers never mix old and new files. (Claude)
 - 2026-11-29 — v0.6.3: Low power mode, Eco grid, 3D speed test that picks the grid, reduced-resolution 3D cloud. (Claude)
 - 2026-11-29 — v0.7: Build a 3D model from up to six pictures (plain or AI cutout, silhouette carving, surface nets) and test it in 2D or 3D wind. (Claude)
+- 2026-11-29 — v0.7.1: Extracted share codes into the Node/browser UMD module setupcode.js; added round-trip and malformed-code tests to npm test, with strict suffix and road-flag validation. (Codex)
+- 2026-11-30 — v0.7.2: Added per-slot preview crops with Reset crop and fresh cutouts, plus Save as STL for the last photo model; binary STL writer tested through Mesh.parseSTL. (Codex)
+- 2026-11-30 — v0.7.3: Warn on multiple large shapes in uncropped picture slots; added Model-section Save STL for loaded meshes, with blob-count regression tests. (Codex)
+- 2026-11-30 — v0.7.5: Photo reconstruction now runs in a Blob Web Worker with stage progress, cancellation and cleanup; synchronous build retained and worker parity/error tests added. Browser verification assigned to Claude. (Codex) Merged with v0.7.1–v0.7.3 and browser-checked by Claude.

@@ -9,9 +9,9 @@ set the wind speed, angle and crosswind, and watch the air flow around it live, 
 
 No install and no server: it runs in plain JavaScript in any modern browser, on the graphics card when there is one.
 
-## Features (v0.7)
+## Features (v0.7.5)
 
-- **Build a car from pictures (new in v0.7)**: add pictures of a car from the side, front, top and so on (up to six), and AeroLab cuts the car out of each one, carves a 3D model that matches every outline, and puts it in the tunnel. Blueprints and photos on a plain background use a fast colour cutout; busy street photos use an AI cutout (Google MediaPipe, about 3 MB, downloaded the first time). The pictures never leave your device.
+- **Build a car from pictures (new in v0.7)**: add pictures of a car from the side, front, top and so on (up to six), and AeroLab cuts the car out of each one, carves a 3D model that matches every outline, and puts it in the tunnel. Blueprints and photos on a plain background use a fast colour cutout; busy street photos use an AI cutout (Google MediaPipe, about 3 MB, downloaded the first time). The pictures never leave your device. Drag a rectangle on a preview to crop one view out of a blueprint sheet; load the sheet into multiple slots for different views. Reset crop restores the full picture. Uncropped pictures with several large shapes show a prompt to pick one view. After building, reopen the window and choose **Save as STL** to download the last built model (binary STL, coordinates in metres). Building runs in the background (a Web Worker) with a progress bar, so the page never freezes; closing the window cancels it.
 - **Full 3D wind tunnel (new in v0.6)**: the whole car in a box of air, simulated in 3D on your graphics card (D3Q19 lattice Boltzmann, up to about a million cells). Air goes over, under and around the sides; crosswind up to ±20° with the side force it creates; a 3D cloud showing where the air is slower or faster than the wind (or pressure, or the swirling vortices behind the car); a slice through the air (side, top or cross-section); and smoke streams from a rake of nozzles ahead of the car, carried by the simulated flow and coloured by speed. Coefficients use the car's frontal area, like published figures.
 
 - **Real fluid simulation**: a lattice Boltzmann solver (D2Q9, regularised collision, Smagorinsky turbulence model) written from scratch, in three forms: a WebGL2 shader for the GPU, plain JavaScript in a background Web Worker, and the same code on the main thread as a fallback. A test page checks they agree.
@@ -29,13 +29,17 @@ No install and no server: it runs in plain JavaScript in any modern browser, on 
 - **Measurements**: drag and downforce coefficients, forces in newtons and kilograms, efficiency, drag power, a per-part breakdown and a history chart.
 - **Run log**: save runs, compare setups, copy them as CSV.
 
+The Model section also has **Save STL** for the loaded imported, sample or photo-built mesh. It preserves the source coordinates and units (photo models use metres); setup sliders do not alter this export. It can be clicked only while that loaded model is the one selected.
+
 ## Run it
 
 ```bash
 python3 -m http.server 8000   # open http://localhost:8000
 ```
 
-Or open `index.html` directly. To run the tests: `npm test` (Node 18+; model import checks run first and take seconds, `npm run test:3d` runs only the 3D checks). To check the GPU solvers against the CPU ones, open `tests/gpu-check.html` (2D) and `tests/gpu3d-check.html` (3D) in a browser.
+Or open `index.html` directly. To run the tests: `npm test` (Node 18+; setup-code and model import checks run first and take seconds, `npm run test:3d` runs only the 3D checks). To check the GPU solvers against the CPU ones, open `tests/gpu-check.html` (2D) and `tests/gpu3d-check.html` (3D) in a browser.
+
+Share codes preserve the existing format, including Compare A/B (`-b-`) and 3D wind (`-w-<yaw>`). Malformed codes return `null`, including invalid road flags, extra tokens and combined A/B + 3D wind suffixes. Numeric values still clamp to the supported ranges. Run `node tests/setupcode.test.js` for just these checks.
 
 The 3D wind mode needs a graphics card with WebGL2 and float render targets (almost every desktop and laptop browser from the last few years).
 
@@ -64,6 +68,7 @@ The 3D wind mode needs a graphics card with WebGL2 and float render targets (alm
 | 3D fluid solver (CPU, reference) | `js/lbm3d.js` |
 | 3D fluid solver (GPU, WebGL2) | `js/lbm3d-gpu.js` |
 | 3D view and 3D airflow drawing | `js/view3d.js`, `js/flow3d.js` |
+| Share-code encoder/decoder (browser + Node) | `js/setupcode.js` |
 | UI, rendering, results | `js/app.js` |
 
 On a graphics card the 2D solver runs hundreds to thousands of steps per second on grids up to 640×240; without one, the CPU version runs about 100–250 steps per second on smaller grids. The 3D solver keeps the whole flow on the graphics card (the grid is packed into 2D textures, seven render targets per step) and only copies the forces back, a few times a second. The roadmap is in [AGENTS.md](AGENTS.md).
