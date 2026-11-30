@@ -32,9 +32,10 @@
   const makeMask = (w, h) => ({ w, h, a: new Uint8Array(w * h) });
 
   /** Keep the largest 4-connected blob of 1s (drops specks and other objects). */
-  function largestBlob(m) {
+  function largestBlob(m, stats = null) {
     const { w, h, a } = m, label = new Int32Array(w * h), q = new Int32Array(w * h);
     let best = 0, bestId = 0, id = 0;
+    const sizes = [];
     for (let s = 0; s < w * h; s++) {
       if (!a[s] || label[s]) continue;
       id++;
@@ -48,9 +49,11 @@
         if (y > 0 && a[p - w] && !label[p - w]) { label[p - w] = id; q[tail++] = p - w; }
         if (y < h - 1 && a[p + w] && !label[p + w]) { label[p + w] = id; q[tail++] = p + w; }
       }
+      sizes.push(n);
       if (n > best) { best = n; bestId = id; }
     }
     for (let s = 0; s < w * h; s++) a[s] = label[s] === bestId && bestId ? 1 : 0;
+    if (stats) stats.largeBlobCount = sizes.filter(n => n > best * 0.15).length;
     return m;
   }
 
@@ -71,8 +74,10 @@
 
   /**
    * Cutout for plain backgrounds. img = {width, height, data: RGBA}. tol = colour distance
-   * (0–1) still counted as background. Returns {mask, plainness}: plainness is the share of
+   * (0–1) still counted as background. Returns {mask, plainness, largeBlobCount}: plainness is the share of
    * the picture's edge that matches the background colour (low = a busy photo; use AI).
+   * largeBlobCount counts components over 15% of the largest after noise removal,
+   * before keeping only the largest (0 for an empty mask).
    */
   function plainCutout(img, tol = 0.14) {
     const { width: w, height: h, data: d } = img;
@@ -100,8 +105,9 @@
     for (let s = 0; s < w * h; s++) m.a[s] = seen[s] ? 0 : 1;
     // thin lines (blueprint grids, dimension arrows) and specks go: open by one pixel, then keep the main blob
     erode(m); dilate(m);
-    largestBlob(m); fillHoles(m);
-    return { mask: m, plainness, background: bg };
+    const stats = {};
+    largestBlob(m, stats); fillHoles(m);
+    return { mask: m, plainness, background: bg, largeBlobCount: stats.largeBlobCount };
   }
 
   function erode(m) {

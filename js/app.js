@@ -653,6 +653,7 @@
   }
 
   function renderModels() {
+    $('btnSaveSTL').disabled = !TEMPLATES.custom?.mesh;
     const groups = {};
     for (const [id, t] of Object.entries(TEMPLATES)) (groups[t.group] = groups[t.group] || []).push([id, t]);
     $('models').innerHTML = Object.entries(groups).map(([g, list]) => `<div class="lbl">${esc(g)}</div>` +
@@ -1184,7 +1185,7 @@
     const tpl = TEMPLATES[S.tpl], a = metrics(rigs.A), b = S.compare && rigs.B.sim ? metrics(rigs.B) : null;
     const sim = rigs.A.sim, d3 = rigs.A.is3D, solver = d3 ? '3D GPU' : sim.isGPU ? 'GPU' : sim.isAsync ? 'CPU worker' : 'CPU';
     const L = [`# AeroLab report: ${tpl.name}${d3 ? ' (3D)' : ''}`, '',
-      `${new Date().toISOString().slice(0, 10)} · AeroLab v0.7.2 · ${solver} solver, grid ${d3 ? `${sim.nx}×${sim.ny}×${sim.nz}` : `${sim.nx}×${sim.ny}`} · ${rigs.A.status.textContent}`, '',
+      `${new Date().toISOString().slice(0, 10)} · AeroLab v0.7.3 · ${solver} solver, grid ${d3 ? `${sim.nx}×${sim.ny}×${sim.nz}` : `${sim.nx}×${sim.ny}`} · ${rigs.A.status.textContent}`, '',
       `**Wind:** ${S.speed} km/h, flow angle ${S.angle}°${d3 ? `, crosswind ${yawText(S.yaw)}` : ''}, road ${S.moving ? 'moving' : 'still'}`,
       `**Setup${b ? ' A' : ''}:** ${setupSummary(rigs.A) || 'default'}`];
     if (b) L.push(`**Setup B:** ${setupSummary(rigs.B) || 'default'}`);
@@ -1258,6 +1259,18 @@
     await new Promise((res) => setTimeout(res, 30));
     try { useMesh(Mesh.parseFile(file.name, await file.arrayBuffer())); }
     catch (err) { toast(err && err.message ? err.message : 'Could not read that model.'); }
+  });
+  $('btnSaveSTL').addEventListener('click', () => {
+    const mesh = TEMPLATES.custom?.mesh;
+    if (!mesh) return;
+    try {
+      const blob = new Blob([Photo3D.toSTL(mesh.tris)], { type: 'model/stl' });
+      const url = URL.createObjectURL(blob), link = document.createElement('a');
+      const stem = String(mesh.name || 'model').replace(/\.(stl|obj|glb)$/i, '').replace(/[^a-z0-9_-]+/gi, '-');
+      link.href = url; link.download = `${stem || 'model'}.stl`;
+      document.body.appendChild(link); link.click(); link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (err) { toast(`Could not save STL: ${err.message}`); }
   });
   if (window.PhotoUI) PhotoUI.init({ useMesh, toast });
   $('btnSample').addEventListener('click', () => {

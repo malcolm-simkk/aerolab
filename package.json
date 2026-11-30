@@ -1,6 +1,6 @@
 {
   "name": "aerolab",
-  "version": "0.7.2",
+  "version": "0.7.3",
   "description": "A browser wind tunnel for cars: 2D and full 3D lattice Boltzmann airflow (3D on the GPU), drag, downforce and crosswind, with 3D model import.",
   "private": true,
   "scripts": {

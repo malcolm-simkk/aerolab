@@ -182,8 +182,10 @@
       const img = sl.img, revision = ++sl.revision;
       sl.mask = null; sl.busy = true; draw(view); refresh();
       const data = img.getContext('2d').getImageData(0, 0, img.width, img.height);
-      let res = null, how = 'plain';
-      if (method !== 'ai') res = P.plainCutout(data, tol);
+      const plain = P.plainCutout(data, tol);
+      const several = plain.largeBlobCount > 1 && !sl.crop;
+      const cropHint = 'Several shapes found: drag on the preview to pick one';
+      let res = method === 'ai' ? null : plain, how = 'plain';
       if (method === 'ai' || (method === 'auto' && res.plainness < 0.6)) {
         status(view, root.__aeroAIReady ? 'AI cutout…' : 'Loading the AI cutout (about 3 MB, first time only)…');
         try {
@@ -194,8 +196,8 @@
         } catch (err) {
           if (revision !== sl.revision) return;
           console.warn('AI cutout failed', err);
-          if (!res) res = P.plainCutout(data, tol);
-          status(view, 'The AI cutout could not load (offline?). Used the plain cutout instead.', true);
+          if (!res) res = plain;
+          status(view, several ? cropHint : 'The AI cutout could not load (offline?). Used the plain cutout instead.', true);
           sl.busy = false; sl.mask = res.mask; sl.how = 'plain'; draw(view); refresh();
           return;
         }
@@ -203,7 +205,8 @@
       sl.busy = false; sl.mask = res.mask; sl.how = how;
       const b = P.bbox(sl.mask);
       const share = b ? b.w * b.h / (sl.mask.w * sl.mask.h) : 0;
-      if (!b || share < 0.02) status(view, 'No car found. Try another cutout method, or a plainer picture.', true);
+      if (several) status(view, cropHint, true);
+      else if (!b || share < 0.02) status(view, 'No car found. Try another cutout method, or a plainer picture.', true);
       else status(view, `${how === 'ai' ? 'AI cutout' : 'Plain cutout'}${res.plainness !== undefined && how === 'plain' && res.plainness < 0.6 ? ' (busy background: check the outline)' : ''}`);
       draw(view); refresh();
     }

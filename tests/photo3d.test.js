@@ -123,6 +123,32 @@ check((() => { try { Photo3D.build({ front: views.front }, L); return false; } c
   check(inter / uni > 0.95 && plainness > 0.9, `plain cutout: ${(inter / uni * 100).toFixed(1)}% overlap with the true outline, edge plainness ${(plainness * 100).toFixed(0)}%`);
 }
 
+// Multiple views on one blueprint: count large components before keeping one.
+{
+  const width = 200, height = 100;
+  const image = (rects) => {
+    const data = new Uint8ClampedArray(width * height * 4).fill(255);
+    for (const [x0, y0, w, h] of rects) for (let y = y0; y < y0 + h; y++) for (let x = x0; x < x0 + w; x++) {
+      const i = (y * width + x) * 4;
+      data[i] = data[i + 1] = data[i + 2] = 30;
+    }
+    return { width, height, data };
+  };
+  const big = [10, 10, 40, 25], medium = [70, 10, 20, 20], small = [110, 10, 10, 10];
+  const result = Photo3D.plainCutout(image([big, medium, small]));
+  check(result.largeBlobCount === 2, 'blueprint counts both large shapes, ignoring a component below 15%');
+  const box = Photo3D.bbox(result.mask);
+  check(box.x0 === 10 && box.x1 === 49 && box.y0 === 10 && box.y1 === 34,
+    'multi-shape cutout still keeps only the largest silhouette');
+  check(Photo3D.plainCutout(image([big])).largeBlobCount === 1, 'single-view cutout reports one large blob');
+  check(Photo3D.plainCutout(image([])).largeBlobCount === 0, 'empty picture reports no large blobs');
+  // Opening removes four corner pixels per rectangle: 996 for the largest,
+  // 146 just below 15%, and 156 just above it.
+  check(Photo3D.plainCutout(image([big, [70, 10, 10, 15]])).largeBlobCount === 1 &&
+    Photo3D.plainCutout(image([big, [70, 10, 10, 16]])).largeBlobCount === 2,
+    'large-blob threshold distinguishes shapes just below and above 15%');
+}
+
 // 5. binary STL export: round-trip the actual reconstructed model without changing
 // coordinates, scale, triangle order or winding; also inspect fields the parser skips.
 {
