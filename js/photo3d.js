@@ -39,9 +39,10 @@
   const makeMask = (w, h) => ({ w, h, a: new Uint8Array(w * h) });
 
   /** Keep the largest 4-connected blob of 1s (drops specks and other objects). */
-  function largestBlob(m) {
+  function largestBlob(m, stats = null) {
     const { w, h, a } = m, label = new Int32Array(w * h), q = new Int32Array(w * h);
     let best = 0, bestId = 0, id = 0;
+    const sizes = [];
     for (let s = 0; s < w * h; s++) {
       if (!a[s] || label[s]) continue;
       id++;
@@ -55,9 +56,11 @@
         if (y > 0 && a[p - w] && !label[p - w]) { label[p - w] = id; q[tail++] = p - w; }
         if (y < h - 1 && a[p + w] && !label[p + w]) { label[p + w] = id; q[tail++] = p + w; }
       }
+      sizes.push(n);
       if (n > best) { best = n; bestId = id; }
     }
     for (let s = 0; s < w * h; s++) a[s] = label[s] === bestId && bestId ? 1 : 0;
+    if (stats) stats.largeBlobCount = sizes.filter(n => n > best * 0.15).length;
     return m;
   }
 
@@ -78,8 +81,10 @@
 
   /**
    * Cutout for plain backgrounds. img = {width, height, data: RGBA}. tol = colour distance
-   * (0–1) still counted as background. Returns {mask, plainness}: plainness is the share of
+   * (0–1) still counted as background. Returns {mask, plainness, largeBlobCount}: plainness is the share of
    * the picture's edge that matches the background colour (low = a busy photo; use AI).
+   * largeBlobCount counts components over 15% of the largest after noise removal,
+   * before keeping only the largest (0 for an empty mask).
    */
   function plainCutout(img, tol = 0.14) {
     const { width: w, height: h, data: d } = img;
@@ -107,8 +112,9 @@
     for (let s = 0; s < w * h; s++) m.a[s] = seen[s] ? 0 : 1;
     // thin lines (blueprint grids, dimension arrows) and specks go: open by one pixel, then keep the main blob
     erode(m); dilate(m);
-    largestBlob(m); fillHoles(m);
-    return { mask: m, plainness, background: bg };
+    const stats = {};
+    largestBlob(m, stats); fillHoles(m);
+    return { mask: m, plainness, background: bg, largeBlobCount: stats.largeBlobCount };
   }
 
   function erode(m) {
@@ -292,6 +298,35 @@
     return { name: opts.name || 'Photo model', tris, dims, grid, filled };
   }
 
+  /** Binary STL ArrayBuffer. Coordinates and winding are preserved, in metres.
+   * STL has no standard unit field; import this file using metres.
+   */
+  function toSTL(tris) {
+    if (!tris || !tris.length || tris.length % 9 !== 0) throw new Error('STL needs complete triangles.');
+    const count = tris.length / 9;
+    if (count > 0xffffffff) throw new Error('Too many triangles for STL.');
+    for (const value of tris) if (!Number.isFinite(value) || !Number.isFinite(Math.fround(value))) {
+      throw new Error('STL coordinates must be finite float32 values.');
+    }
+    const buffer = new ArrayBuffer(84 + count * 50), dv = new DataView(buffer);
+    const header = 'AeroLab photo model; coordinates in metres; y up';
+    for (let i = 0; i < header.length; i++) dv.setUint8(i, header.charCodeAt(i));
+    dv.setUint32(80, count, true);
+    for (let t = 0; t < count; t++) {
+      const i = t * 9, offset = 84 + t * 50;
+      const ax = tris[i + 3] - tris[i], ay = tris[i + 4] - tris[i + 1], az = tris[i + 5] - tris[i + 2];
+      const bx = tris[i + 6] - tris[i], by = tris[i + 7] - tris[i + 1], bz = tris[i + 8] - tris[i + 2];
+      const nx = ay * bz - az * by, ny = az * bx - ax * bz, nz = ax * by - ay * bx;
+      const length = Math.hypot(nx, ny, nz);
+      dv.setFloat32(offset, length ? nx / length : 0, true);
+      dv.setFloat32(offset + 4, length ? ny / length : 0, true);
+      dv.setFloat32(offset + 8, length ? nz / length : 0, true);
+      for (let k = 0; k < 9; k++) dv.setFloat32(offset + 12 + k * 4, tris[i + k], true);
+      dv.setUint16(offset + 48, 0, true); // no per-facet attributes
+    }
+    return buffer;
+  }
+
   // ---------- asynchronous build (browser) ----------
   function buildWorkerMain(P) {
     self.onmessage = ({ data }) => {
@@ -391,6 +426,6 @@
     return { mask: out };
   }
 
-  const api = { VIEWS, VIEW_NAMES, plainCutout, aiCutout, loadAI, largestBlob, fillHoles, bbox, crop, sizes, carve, surface, build, buildAsync, workerSource, PROJECT };
+  const api = { VIEWS, VIEW_NAMES, plainCutout, aiCutout, loadAI, largestBlob, fillHoles, bbox, crop, sizes, carve, surface, build, buildAsync, workerSource, toSTL, PROJECT };
   return api;
 });

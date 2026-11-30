@@ -212,9 +212,12 @@ dialog.photos::backdrop { background: rgba(5, 7, 10, .6); }
 .ph-slot.has .ph-empty { display: none; }
 .ph-st { font-size: 12px; color: var(--muted); min-height: 18px; margin: 6px 0 4px; line-height: 1.35; }
 .ph-st.bad { color: var(--drag); }
-.ph-acts { display: flex; gap: 6px; }
+.ph-acts { display: flex; gap: 6px; flex-wrap: wrap; }
 .ph-acts .btn[aria-pressed=true] { background: var(--ink); color: var(--panel); }
 .ph-opts { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px 20px; }
 .ph-num { width: 100%; min-height: 40px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel-2); }
 .ph-foot { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 12px; flex-wrap: wrap; }
 .ph-foot .hint { margin: 0; }
+
+.ph-slot.has .ph-pic { cursor: crosshair; }
+.ph-slot.has .ph-pic canvas { touch-action: none; }

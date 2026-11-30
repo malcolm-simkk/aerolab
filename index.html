@@ -50,6 +50,7 @@
       <div class="models" id="models"></div>
       <div class="import">
         <label class="btn small" for="meshIn">Import 3D model</label><input type="file" id="meshIn" accept=".stl,.obj,.glb" hidden>
+        <button class="btn small" id="btnSaveSTL" type="button" disabled title="Save the loaded model with its original coordinates and units">Save STL</button>
         <button class="btn small" id="btnSample">Try a sample</button>
       </div>
       <div class="hint">.stl, .obj or .glb (uncompressed), such as the DrivAerNet++ research cars, or build one from pictures of the car. Files and pictures stay on your device.</div>
@@ -176,6 +177,7 @@
 <script src="js/photo3d.js?v=0.7.5"></script>
 <script src="js/photo-ui.js?v=0.7.5"></script>
 <script src="js/flow3d.js?v=0.7.5"></script>
+<script src="js/setupcode.js?v=0.7.5"></script>
 <script src="js/app.js?v=0.7.5"></script>
 </body>
 </html>
