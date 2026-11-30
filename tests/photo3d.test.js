@@ -123,5 +123,36 @@ check((() => { try { Photo3D.build({ front: views.front }, L); return false; } c
   check(inter / uni > 0.95 && plainness > 0.9, `plain cutout: ${(inter / uni * 100).toFixed(1)}% overlap with the true outline, edge plainness ${(plainness * 100).toFixed(0)}%`);
 }
 
+// 5. binary STL export: round-trip the actual reconstructed model without changing
+// coordinates, scale, triangle order or winding; also inspect fields the parser skips.
+{
+  const buffer = Photo3D.toSTL(out.tris), dv = new DataView(buffer);
+  const back = Mesh.parseSTL(buffer), count = out.tris.length / 9;
+  check(buffer instanceof ArrayBuffer && buffer.byteLength === 84 + count * 50 && dv.getUint32(80, true) === count,
+    'binary STL has an 80-byte header, little-endian triangle count and 50-byte records');
+  check(back.length === out.tris.length && back.every((v, i) => v === out.tris[i]),
+    'STL round-trip preserves every model coordinate, triangle and winding in metres');
+  const info = Mesh.prepare({ name: 'Round-trip STL', tris: back }).info;
+  check(info.upAxis === 'y' && Math.abs(info.lengthM - L) < 0.1, 'exported STL imports at the original size and orientation');
+  let normalsOK = true, attributesOK = true;
+  for (let t = 0; t < count; t++) {
+    const offset = 84 + t * 50;
+    const n = [0, 4, 8].map(k => dv.getFloat32(offset + k, true));
+    const length = Math.hypot(...n);
+    if (!n.every(Number.isFinite) || !(length === 0 || Math.abs(length - 1) < 1e-6)) normalsOK = false;
+    if (dv.getUint16(offset + 48, true) !== 0) attributesOK = false;
+  }
+  check(normalsOK && attributesOK, 'STL normals are finite unit vectors (or zero for degenerates), with no attributes');
+  const triangle = new Float32Array([0, 0, 0, 2, 0, 0, 0, 3, 0]);
+  const normal = new DataView(Photo3D.toSTL(triangle));
+  check(normal.getFloat32(84, true) === 0 && normal.getFloat32(88, true) === 0 && normal.getFloat32(92, true) === 1,
+    'STL normal follows the triangle winding');
+  const degenerate = new DataView(Photo3D.toSTL(new Float32Array(9)));
+  check([84, 88, 92].every(i => degenerate.getFloat32(i, true) === 0), 'degenerate STL triangle has a zero normal');
+  const invalid = [[], [1, 2, 3], [NaN, ...Array(8).fill(0)], [Infinity, ...Array(8).fill(0)], [1e40, ...Array(8).fill(0)]];
+  check(invalid.every(tris => { try { Photo3D.toSTL(tris); return false; } catch { return true; } }),
+    'STL export rejects incomplete triangles and non-finite or overflowing coordinates');
+}
+
 console.log(failures ? `\n${failures} check(s) failed` : '\nall photo-to-3D checks passed');
 process.exit(failures ? 1 : 0);

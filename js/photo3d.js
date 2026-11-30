@@ -281,6 +281,35 @@
     return { name: opts.name || 'Photo model', tris, dims, grid, filled };
   }
 
+  /** Binary STL ArrayBuffer. Coordinates and winding are preserved, in metres.
+   * STL has no standard unit field; import this file using metres.
+   */
+  function toSTL(tris) {
+    if (!tris || !tris.length || tris.length % 9 !== 0) throw new Error('STL needs complete triangles.');
+    const count = tris.length / 9;
+    if (count > 0xffffffff) throw new Error('Too many triangles for STL.');
+    for (const value of tris) if (!Number.isFinite(value) || !Number.isFinite(Math.fround(value))) {
+      throw new Error('STL coordinates must be finite float32 values.');
+    }
+    const buffer = new ArrayBuffer(84 + count * 50), dv = new DataView(buffer);
+    const header = 'AeroLab photo model; coordinates in metres; y up';
+    for (let i = 0; i < header.length; i++) dv.setUint8(i, header.charCodeAt(i));
+    dv.setUint32(80, count, true);
+    for (let t = 0; t < count; t++) {
+      const i = t * 9, offset = 84 + t * 50;
+      const ax = tris[i + 3] - tris[i], ay = tris[i + 4] - tris[i + 1], az = tris[i + 5] - tris[i + 2];
+      const bx = tris[i + 6] - tris[i], by = tris[i + 7] - tris[i + 1], bz = tris[i + 8] - tris[i + 2];
+      const nx = ay * bz - az * by, ny = az * bx - ax * bz, nz = ax * by - ay * bx;
+      const length = Math.hypot(nx, ny, nz);
+      dv.setFloat32(offset, length ? nx / length : 0, true);
+      dv.setFloat32(offset + 4, length ? ny / length : 0, true);
+      dv.setFloat32(offset + 8, length ? nz / length : 0, true);
+      for (let k = 0; k < 9; k++) dv.setFloat32(offset + 12 + k * 4, tris[i + k], true);
+      dv.setUint16(offset + 48, 0, true); // no per-facet attributes
+    }
+    return buffer;
+  }
+
   // ---------- AI cutout (browser) ----------
   const MP_VERSION = '0.10.14';
   const MP_CDN = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${MP_VERSION}`;
@@ -325,7 +354,7 @@
     return { mask: out };
   }
 
-  const api = { VIEWS, VIEW_NAMES, plainCutout, aiCutout, loadAI, largestBlob, fillHoles, bbox, crop, sizes, carve, surface, build, PROJECT };
+  const api = { VIEWS, VIEW_NAMES, plainCutout, aiCutout, loadAI, largestBlob, fillHoles, bbox, crop, sizes, carve, surface, build, toSTL, PROJECT };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Photo3D = api;
 })(typeof window !== 'undefined' ? window : globalThis);

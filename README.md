@@ -9,9 +9,9 @@ set the wind speed, angle and crosswind, and watch the air flow around it live, 
 
 No install and no server: it runs in plain JavaScript in any modern browser, on the graphics card when there is one.
 
-## Features (v0.7)
+## Features (v0.7.2)
 
-- **Build a car from pictures (new in v0.7)**: add pictures of a car from the side, front, top and so on (up to six), and AeroLab cuts the car out of each one, carves a 3D model that matches every outline, and puts it in the tunnel. Blueprints and photos on a plain background use a fast colour cutout; busy street photos use an AI cutout (Google MediaPipe, about 3 MB, downloaded the first time). The pictures never leave your device.
+- **Build a car from pictures (new in v0.7)**: add pictures of a car from the side, front, top and so on (up to six), and AeroLab cuts the car out of each one, carves a 3D model that matches every outline, and puts it in the tunnel. Blueprints and photos on a plain background use a fast colour cutout; busy street photos use an AI cutout (Google MediaPipe, about 3 MB, downloaded the first time). The pictures never leave your device. Drag a rectangle on a preview to crop one view out of a blueprint sheet; load the sheet into multiple slots for different views. Reset crop restores the full picture. After building, reopen the window and choose **Save as STL** to download the last built model (binary STL, coordinates in metres).
 - **Full 3D wind tunnel (new in v0.6)**: the whole car in a box of air, simulated in 3D on your graphics card (D3Q19 lattice Boltzmann, up to about a million cells). Air goes over, under and around the sides; crosswind up to ±20° with the side force it creates; a 3D cloud showing where the air is slower or faster than the wind (or pressure, or the swirling vortices behind the car); a slice through the air (side, top or cross-section); and smoke streams from a rake of nozzles ahead of the car, carried by the simulated flow and coloured by speed. Coefficients use the car's frontal area, like published figures.
 
 - **Real fluid simulation**: a lattice Boltzmann solver (D2Q9, regularised collision, Smagorinsky turbulence model) written from scratch, in three forms: a WebGL2 shader for the GPU, plain JavaScript in a background Web Worker, and the same code on the main thread as a fallback. A test page checks they agree.
