@@ -693,7 +693,7 @@
       '<button class="btn small" data-preset="">Default setup</button>' +
       (S.compare ? `<button class="btn small" data-copy="1">Copy ${key === 'A' ? 'A to B' : 'B to A'}</button>` : '');
   }
-  function paramChanged() { saveParams(); rigs[editKey()].needsRebuild = true; }
+  function paramChanged() { saveParams(); rigs[editKey()].needsRebuild = true; updateInstantEstimate(); }
   $('setup').addEventListener('input', (e) => {
     const k = e.target.dataset.k;
     if (!k || e.target.tagName !== 'INPUT') return;
@@ -754,7 +754,7 @@
     $('angleOut').textContent = `${S.angle > 0 ? '+' : ''}${minus(S.angle)}°`;
     $('moving').checked = S.moving;
   }
-  const windChanged = () => { syncWindInputs(); for (const r of active()) applyWind(r); updateHud(); updateChips(); renderLegend(); saveSettings(); };
+  const windChanged = () => { syncWindInputs(); for (const r of active()) applyWind(r); updateHud(); updateChips(); renderLegend(); saveSettings(); updateInstantEstimate(); };
   speedIn.addEventListener('input', () => { S.speed = +speedIn.value; windChanged(); });
   angleIn.addEventListener('input', () => { S.angle = +angleIn.value; windChanged(); });
   yawIn.addEventListener('input', () => { S.yaw = +yawIn.value; windChanged(); });
@@ -950,7 +950,23 @@
     ];
   }
 
+  function updateInstantEstimate() {
+    const el = $('instantEstimate'), lines = [];
+    for (const r of active()) {
+      if (!r.sim) continue;
+      const e = DragPredictor.estimate(typeof DragModelData === 'undefined' ? null : DragModelData, {
+        template: S.tpl, params: P(r.key), speed: S.speed, angle: S.angle, moving: S.moving,
+        is3D: S.wind3d || r.is3D, drawn: r.draw && r.draw.some(v => v !== 0),
+        settling: r.needsRebuild || r.since < settleSteps(r),
+      });
+      if (e) lines.push(`${S.compare ? r.key + ' · ' : ''}Instant estimate: Cd ≈ ${e.cd.toFixed(2)} ± ${e.error.cd.toFixed(2)}, Cdown ≈ ${e.cdown.toFixed(2)} ± ${e.error.cdown.toFixed(2)}`);
+    }
+    el.hidden = !lines.length;
+    el.textContent = lines.length ? lines.join(' | ') + ' — 2D surrogate (320-cell base grid); ± held-out mean absolute error, not a confidence interval.' : '';
+  }
+
   function updateResults() {
+    updateInstantEstimate();
     const tpl = TEMPLATES[S.tpl], lift = !!tpl.liftMode, dash = '—';
     const a = metrics(rigs.A), b = S.compare && rigs.B.sim ? metrics(rigs.B) : null;
     const FIGS = figDefs(a);
